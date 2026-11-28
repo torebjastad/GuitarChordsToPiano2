@@ -31,7 +31,8 @@ const r1 = (x) => Math.round(x * 10) / 10;
  *       next chord not played now), hold: Map<midi, finger> (keys in both chords), fingers: bool, uid }
  *
  * Now: the key is filled and a solid dot carries the finger number.
- * Next: a white ring carries the finger to use next; on a key in both chords it sits above the dot.
+ * Next: a white ring at the top of the key carries the finger to use next. A white key whose
+ * black neighbour also has a ring gets its ring just below the black keys instead, so they never collide.
  */
 export function keyboardSVG(o) {
   const { width: W, height: H, w0, n } = o;
@@ -83,10 +84,20 @@ export function keyboardSVG(o) {
   }
   out.push(`<rect class="felt" x="0" y="0" width="${W}" height="${r1(felt)}"/>`);
 
-  const nextRing = (cx, cy, finger) => {
+  // next-chord rings sit in a row along the top of the keys
+  const rr = Math.max(6.5, Math.min(rad - 1.2, kw * 0.38));
+  const nextKeys = [...o.ghost.keys(), ...o.hold.keys()];
+  const topY = felt + rr + 2;
+  const lowY = bh + rr + 3;
+  const nextRing = (m, finger) => {
+    const black = isBlackPc(mod12(m));
+    const cx = keyX(m, w0, kw);
+    const clash = !black && nextKeys.some((n) => isBlackPc(mod12(n)) && Math.abs(keyX(n, w0, kw) - cx) < 2 * rr + 2);
+    const cy = clash ? lowY : topY;
     const f = o.fingers ? finger : '';
-    const num = f ? `<text class="gfn" y="${r1(fs * 0.34)}" font-size="${r1(fs * 0.92)}">${f}</text>` : '';
-    return `<g transform="translate(${r1(cx)} ${r1(cy)})"><g class="mk ghost"><circle class="ring" r="${r1(rad - 1.2)}"/>${num}</g></g>`;
+    const fz = Math.min(fs * 0.86, rr * 1.35);
+    const num = f ? `<text class="gfn" y="${r1(fz * 0.36)}" font-size="${r1(fz)}">${f}</text>` : '';
+    return `<g transform="translate(${r1(cx)} ${r1(cy)})"><g class="mk ghost"><circle class="ring" r="${r1(rr)}"/>${num}</g></g>`;
   };
 
   // markers
@@ -101,10 +112,10 @@ export function keyboardSVG(o) {
         g.push(`<text class="nl${k.black ? ' on-black' : ''}" y="${r1(-rad - 6)}" font-size="${r1(Math.max(9, fs * 0.78))}">${k.on.label}</text>`);
       }
       out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk on">${g.join('')}</g></g>`);
-      // the same key again in the next chord: its ring sits just above the dot
-      if (hold) out.push(nextRing(k.cx, Math.max(rad + felt + 1, k.cy - rad * 2.25), o.hold.get(k.m)));
+      // the same key again in the next chord: it gets its ring at the top as well
+      if (hold) out.push(nextRing(k.m, o.hold.get(k.m)));
     } else {
-      out.push(nextRing(k.cx, k.cy, o.ghost.get(k.m)));
+      out.push(nextRing(k.m, o.ghost.get(k.m)));
     }
   }
   return out.join('');
