@@ -8,17 +8,17 @@
 // outright with {time: 6/8} and {tempo: 118}.
 
 /**
- * beats: counted beats per bar. sub: metronome ticks per beat; in compound
- * time the beat is a dotted quarter split into three eighths.
+ * beats: counted beats (metronome clicks) per bar; in x/8 time every eighth is
+ * counted. group: beats between accents, so 6/8 goes ONE two three FOUR five six.
  */
 export const METERS = {
-  '2/4': { beats: 2, sub: 1 },
-  '3/4': { beats: 3, sub: 1 },
-  '4/4': { beats: 4, sub: 1 },
-  '5/4': { beats: 5, sub: 1 },
-  '6/8': { beats: 2, sub: 3 },
-  '9/8': { beats: 3, sub: 3 },
-  '12/8': { beats: 4, sub: 3 },
+  '2/4': { beats: 2, group: 2 },
+  '3/4': { beats: 3, group: 3 },
+  '4/4': { beats: 4, group: 4 },
+  '5/4': { beats: 5, group: 5 },
+  '6/8': { beats: 6, group: 3 },
+  '9/8': { beats: 9, group: 3 },
+  '12/8': { beats: 12, group: 3 },
 };
 
 export const meterOf = (name) => METERS[name] || METERS['4/4'];
@@ -32,7 +32,7 @@ export function timingFromStrumming(patterns) {
   const den = Number(p.denuminator ?? p.den) || 8;
   const triplet = !!Number(p.is_triplet ?? p.tri);
   const slots = Array.isArray(p.measures) ? p.measures.length : Number(p.n) || 0;
-  // strum slots per counted beat: a quarter in simple time, a dotted quarter (three triplet eighths) in compound
+  // strum slots per quarter-note beat (three triplet eighths in compound feel)
   const perBeat = (den === 16 ? 4 : 2) * (triplet ? 1.5 : 1);
   const beats = slots / perBeat;
   let meter = null;

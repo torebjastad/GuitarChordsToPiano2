@@ -112,7 +112,10 @@ export function newSong({ title, artist, content, capo = 0, key = '', url = '', 
   // what the tab says about time signature and tempo, if anything
   const tm = timing || timingFromText(content) || null;
   const prefs = defaultPrefs(Number(capo) || 0);
-  if (tm && tm.meter) prefs.meter = tm.meter;
+  if (tm && tm.meter) {
+    prefs.meter = tm.meter;
+    if (/\/8$/.test(tm.meter)) prefs.beatsPerChord = meterOf(tm.meter).beats; // a bar per chord
+  }
   if (tm && tm.bpm) prefs.bpm = tm.bpm;
   return normalise({
     id: id || 's' + now.toString(36) + Math.random().toString(36).slice(2, 6),

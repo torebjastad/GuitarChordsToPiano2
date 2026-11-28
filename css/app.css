@@ -824,36 +824,17 @@ code {
   stroke: var(--hand-deep);
   stroke-width: 2.2;
 }
-/* next chord: striped keys and open rings, so it never reads as the chord you play now */
-.nx-bg {
-  fill: color-mix(in srgb, var(--hand) 12%, var(--ivory));
-}
-.nx-st {
-  fill: color-mix(in srgb, var(--hand) 42%, transparent);
-}
-.nxb-bg {
-  fill: #1d1815;
-}
-.nxb-st {
-  fill: color-mix(in srgb, var(--hand) 62%, transparent);
-}
+/* next chord: white rings with the finger to use next */
 .mk.ghost .ring {
-  fill: var(--ivory);
+  fill: #fff;
   stroke: var(--hand-deep);
-  stroke-width: 2.6;
-}
-.mk.ghost.on-black .ring {
-  fill: #1d1815;
-  stroke: var(--hand);
+  stroke-width: 2.4;
 }
 .mk.ghost .gfn {
   fill: var(--hand-deep);
   font-weight: 800;
   text-anchor: middle;
   font-family: var(--font-ui);
-}
-.mk.ghost.on-black .gfn {
-  fill: var(--hand);
 }
 .mk.ghost {
   animation: fadein 0.3s ease-out;

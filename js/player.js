@@ -297,7 +297,11 @@ export function mountPlayer(root, song, app) {
           .map((m, k) => [m, (hand === 'rh' ? nsol.fingersR : nsol.fingersL)?.[k] ?? ''])
           .filter(([m]) => !notes.includes(m)),
       ),
-      hold: new Set(nextNotes.filter((m) => notes.includes(m))),
+      hold: new Map(
+        nextNotes
+          .map((m, k) => [m, (hand === 'rh' ? nsol.fingersR : nsol.fingersL)?.[k] ?? ''])
+          .filter(([m]) => notes.includes(m)),
+      ),
       fingers: settings.fingers,
       uid: hand,
     });
@@ -499,12 +503,13 @@ export function mountPlayer(root, song, app) {
   }
 
   function onBeat(b, t) {
-    const { beats, sub } = meterOf(song.prefs.meter);
+    const { beats, group } = meterOf(song.prefs.meter);
     const counting = S.playing && b < S.clock.songStart;
     if (settings.metronome || counting) {
-      audio.click(t, ((b % beats) + beats) % beats === 0 ? 2 : 1, settings.metroVol);
-      const step = 60 / song.prefs.bpm / sub;
-      for (let k = 1; k < sub; k++) audio.click(t + k * step, 0, settings.metroVol);
+      // bar start strongest; in 6/8 and the like, the start of each group of three next (ONE two three FOUR five six)
+      const k = ((b % beats) + beats) % beats;
+      const level = k === 0 ? 2 : group < beats && k % group === 0 ? 1 : group < beats ? 0 : 1;
+      audio.click(t, level, settings.metroVol);
     }
     if (S.playing && !counting && settings.playChords) {
       const i = S.startMap.get(b);
@@ -1067,14 +1072,14 @@ export function mountPlayer(root, song, app) {
       sh.body.innerHTML = `
         <div class="bpm-big">
           <button class="round" data-d="-1" aria-label="Slower">${icon('minus')}</button>
-          <div class="bpm-val"><b>${p.bpm}</b><span>${meterOf(p.meter).sub > 1 ? 'dotted-quarter beats per minute' : 'beats per minute'}</span></div>
+          <div class="bpm-val"><b>${p.bpm}</b><span>${/\/8$/.test(p.meter) ? 'eighth notes per minute' : 'beats per minute'}</span></div>
           <button class="round" data-d="1" aria-label="Faster">${icon('plus')}</button>
         </div>
         <input class="range" type="range" min="40" max="220" step="1" value="${p.bpm}" aria-label="Tempo">
         <button class="btn ghost wide tap" data-tap>${icon('tap')}Tap tempo</button>
         <div class="set-group">
           <div class="set-row"><div><b>Beats per chord</b><small>Default length of each chord in Auto mode</small></div></div>
-          <div class="chips">${[1, 2, 3, 4, 6, 8].map((b) => `<button class="chip${b === p.beatsPerChord ? ' on' : ''}" data-bpc="${b}">${b}</button>`).join('')}</div>
+          <div class="chips">${[1, 2, 3, 4, 6, 8, 12].map((b) => `<button class="chip${b === p.beatsPerChord ? ' on' : ''}" data-bpc="${b}">${b}</button>`).join('')}</div>
           <div class="set-row"><div><b>Time signature</b><small>${meterNote()}</small></div></div>
           <div class="chips meters">${Object.keys(METERS).map((m) => `<button class="chip${m === p.meter ? ' on' : ''}" data-meter="${m}">${m}</button>`).join('')}</div>
           ${song.url && !song.timing ? `<button class="btn ghost wide" data-read-tab>${icon('link')}Read time signature and tempo from the tab</button>` : ''}
@@ -1090,11 +1095,15 @@ export function mountPlayer(root, song, app) {
         return tm.from === 'text' ? 'As written in the song text' : "Read from the tab's strumming pattern. Change it if it feels wrong";
       }
       if (tm && tm.meter) return `The tab suggested ${tm.meter}`;
-      return meterOf(p.meter).sub > 1 ? 'Three eighths to each beat; the metronome ticks them softly' : 'Accents the first beat of each bar';
+      return meterOf(p.meter).group < meterOf(p.meter).beats ? 'Counts every eighth, accented in threes' : 'Accents the first beat of each bar';
     }
     const setMeter = (m) => {
+      const old = p.beatsPerBar;
       p.meter = m;
       p.beatsPerBar = meterOf(m).beats;
+      // a chord that lasted a bar keeps lasting a bar
+      if (p.beatsPerChord === old) p.beatsPerChord = p.beatsPerBar;
+      timing();
       renderHeader();
       buildLane();
       app.touch(song);
@@ -1200,7 +1209,7 @@ export function mountPlayer(root, song, app) {
           <h3>Display</h3>
           ${toggle('fingers', 'Finger numbers', '1 = thumb … 5 = little finger')}
           ${toggle('noteNames', 'Note names on keys', '')}
-          ${toggle('ghosts', 'Show the next chord', 'Striped keys and open rings show where your fingers go next')}
+          ${toggle('ghosts', 'Show the next chord', 'White rings show where your fingers go next')}
           <div class="set-row"><div><b>Theme</b></div>
             <div class="seg-mini">${['auto', 'dark', 'light'].map((th) => `<button data-theme="${th}" class="${settings.theme === th ? 'on' : ''}">${th[0].toUpperCase() + th.slice(1)}</button>`).join('')}</div></div>
         </div>

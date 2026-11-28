@@ -27,9 +27,9 @@ assert.equal(timingFromText('Capo 2\n[C]some words 4/4 of a song'), null);
 assert.equal(detectTiming({ strummings: strum(8, 1, 18, 118), content: '{time: 3/4}' }).meter, '3/4');
 
 // counted beats and ticks per beat
-assert.deepEqual(meterOf('6/8'), { beats: 2, sub: 3 });
-assert.deepEqual(meterOf('3/4'), { beats: 3, sub: 1 });
-assert.deepEqual(meterOf('nonsense'), { beats: 4, sub: 1 });
+assert.deepEqual(meterOf('6/8'), { beats: 6, group: 3 });
+assert.deepEqual(meterOf('3/4'), { beats: 3, group: 3 });
+assert.deepEqual(meterOf('nonsense'), { beats: 4, group: 4 });
 assert.equal(meterFromBeats(3), '3/4');
 assert.equal(meterFromBeats(6), '6/8');
 
@@ -38,7 +38,8 @@ globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} }
 const { newSong, loadSongs } = await import('../js/store.js');
 const s = newSong({ title: 'X', content: '[C]la', timing: { meter: '6/8', bpm: 118, from: 'strumming' } });
 assert.equal(s.prefs.meter, '6/8');
-assert.equal(s.prefs.beatsPerBar, 2);
+assert.equal(s.prefs.beatsPerBar, 6);
+assert.equal(s.prefs.beatsPerChord, 6);
 assert.equal(s.prefs.bpm, 118);
 assert.equal(newSong({ title: 'Y', content: '{time: 3/4}\n[C]la' }).prefs.meter, '3/4');
 assert.equal(newSong({ title: 'Z', content: '[C]la' }).prefs.meter, '4/4');

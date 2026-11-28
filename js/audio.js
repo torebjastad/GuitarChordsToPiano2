@@ -431,7 +431,7 @@ class AudioEngine {
     });
   }
 
-  /** level: 2 (or true) first beat of the bar, 1 (or false) a beat, 0 a soft eighth between beats in compound time. */
+  /** level: 2 (or true) first beat of the bar, 1 (or false) an accented beat, 0 an unaccented beat in 6/8 and the like. */
   click(t, level = 1, volume = 0.6) {
     const ctx = this.ctx;
     if (!ctx || volume <= 0) return;
@@ -440,12 +440,12 @@ class AudioEngine {
     const g = ctx.createGain();
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = [2600, 1800, 2500][lv];
+    bp.frequency.value = [1700, 1900, 2500][lv];
     bp.Q.value = 6;
     o.type = 'square';
-    o.frequency.value = [1500, 900, 1250][lv];
-    const v = volume * [0.2, 0.55, 0.9][lv];
-    const len = lv ? 0.05 : 0.03;
+    o.frequency.value = [800, 950, 1250][lv];
+    const v = volume * [0.38, 0.6, 0.95][lv];
+    const len = lv ? 0.05 : 0.04;
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(v, t + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, t + len);

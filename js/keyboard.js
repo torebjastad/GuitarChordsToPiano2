@@ -28,10 +28,10 @@ const r1 = (x) => Math.round(x * 10) / 10;
 /**
  * Large keyboard for one hand.
  * o = { width, height, w0, n, on: [{ midi, finger, label }], ghost: Map<midi, finger> (keys of the
- *       next chord not played now), hold: Set<midi> (keys in both chords), fingers: bool, uid }
+ *       next chord not played now), hold: Map<midi, finger> (keys in both chords), fingers: bool, uid }
  *
  * Now: the key is filled and a solid dot carries the finger number.
- * Next: the key is striped and an open ring carries the finger to use next.
+ * Next: a white ring carries the finger to use next; on a key in both chords it sits above the dot.
  */
 export function keyboardSVG(o) {
   const { width: W, height: H, w0, n } = o;
@@ -47,8 +47,6 @@ export function keyboardSVG(o) {
   out.push(`<defs>
     <linearGradient id="${uid}-sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-sh0"/><stop offset=".22" class="st-sh1"/><stop offset="1" class="st-sh2"/></linearGradient>
     <linearGradient id="${uid}-eb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-eb0"/><stop offset="1" class="st-eb1"/></linearGradient>
-    <pattern id="${uid}-nx" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)"><rect width="8" height="8" class="nx-bg"/><rect width="3.4" height="8" class="nx-st"/></pattern>
-    <pattern id="${uid}-nxb" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" class="nxb-bg"/><rect width="3" height="7" class="nxb-st"/></pattern>
   </defs>`);
 
   const markers = [];
@@ -61,8 +59,7 @@ export function keyboardSVG(o) {
     if (m < LOWEST || m > HIGHEST) continue;
     const x = (w - w0) * kw;
     const on = onMap.get(m);
-    const next = !on && o.ghost.has(m);
-    out.push(`<rect class="kw${on ? ' on' : next ? ' nx' : ''}" x="${r1(x + 0.6)}" y="0" width="${r1(kw - 1.2)}" height="${r1(H - 0.5)}" rx="${r1(Math.min(6, kw * 0.16))}"${next ? ` style="fill:url(#${uid}-nx)"` : ''}/>`);
+    out.push(`<rect class="kw${on ? ' on' : ''}" x="${r1(x + 0.6)}" y="0" width="${r1(kw - 1.2)}" height="${r1(H - 0.5)}" rx="${r1(Math.min(6, kw * 0.16))}"/>`);
     const cx = x + kw / 2;
     if (on || o.ghost.has(m)) {
       markers.push({ cx, cy: H - rad - Math.max(5, kw * 0.18), m, on, black: false });
@@ -80,20 +77,23 @@ export function keyboardSVG(o) {
     const x = cx - bw / 2;
     if (x > W || x + bw < 0) continue;
     const on = onMap.get(m);
-    const next = !on && o.ghost.has(m);
-    const fill = on ? '' : next ? ` style="fill:url(#${uid}-nxb)"` : ` fill="url(#${uid}-eb)"`;
-    out.push(`<rect class="kbk${on ? ' on' : next ? ' nx' : ''}" x="${r1(x)}" y="-2" width="${r1(bw)}" height="${r1(bh + 2)}" rx="${r1(Math.min(4, bw * 0.18))}"${fill}/>`);
+    out.push(`<rect class="kbk${on ? ' on' : ''}" x="${r1(x)}" y="-2" width="${r1(bw)}" height="${r1(bh + 2)}" rx="${r1(Math.min(4, bw * 0.18))}" ${on ? '' : `fill="url(#${uid}-eb)"`}/>`);
     out.push(`<rect class="kbk-hi" x="${r1(x + bw * 0.14)}" y="${r1(felt)}" width="${r1(bw * 0.72)}" height="${r1(bh * 0.86 - felt)}" rx="${r1(bw * 0.12)}"/>`);
     if (on || o.ghost.has(m)) markers.push({ cx, cy: bh - rad - Math.max(4, bw * 0.16), m, on, black: true });
   }
   out.push(`<rect class="felt" x="0" y="0" width="${W}" height="${r1(felt)}"/>`);
+
+  const nextRing = (cx, cy, finger) => {
+    const f = o.fingers ? finger : '';
+    const num = f ? `<text class="gfn" y="${r1(fs * 0.34)}" font-size="${r1(fs * 0.92)}">${f}</text>` : '';
+    return `<g transform="translate(${r1(cx)} ${r1(cy)})"><g class="mk ghost"><circle class="ring" r="${r1(rad - 1.2)}"/>${num}</g></g>`;
+  };
 
   // markers
   for (const k of markers) {
     const g = [];
     const hold = k.on && o.hold.has(k.m);
     if (k.on) {
-      if (hold) g.push(`<circle class="ring2" r="${r1(rad + 3.2)}"/>`);
       g.push(`<circle class="dot" r="${r1(rad)}"/>`);
       const txt = o.fingers ? k.on.finger : '';
       if (txt) g.push(`<text class="fn" y="${r1(fs * 0.36)}" font-size="${r1(fs)}">${txt}</text>`);
@@ -101,11 +101,10 @@ export function keyboardSVG(o) {
         g.push(`<text class="nl${k.black ? ' on-black' : ''}" y="${r1(-rad - 6)}" font-size="${r1(Math.max(9, fs * 0.78))}">${k.on.label}</text>`);
       }
       out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk on">${g.join('')}</g></g>`);
+      // the same key again in the next chord: its ring sits just above the dot
+      if (hold) out.push(nextRing(k.cx, Math.max(rad + felt + 1, k.cy - rad * 2.25), o.hold.get(k.m)));
     } else {
-      const f = o.fingers ? o.ghost.get(k.m) : '';
-      const ring = `<circle class="ring" r="${r1(rad - 1.4)}"/>`;
-      const num = f ? `<text class="gfn" y="${r1(fs * 0.34)}" font-size="${r1(fs * 0.92)}">${f}</text>` : '';
-      out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk ghost${k.black ? ' on-black' : ''}">${ring}${num}</g></g>`);
+      out.push(nextRing(k.cx, k.cy, o.ghost.get(k.m)));
     }
   }
   return out.join('');
