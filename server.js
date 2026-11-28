@@ -22,8 +22,9 @@ const TYPES = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
   '.txt': 'text/plain; charset=utf-8',
+  '.mp3': 'audio/mpeg',
 };
-const PUBLIC = ['index.html', 'manifest.webmanifest', 'sw.js', 'css/', 'js/', 'icons/', 'art/'];
+const PUBLIC = ['index.html', 'manifest.webmanifest', 'sw.js', 'css/', 'js/', 'icons/', 'art/', 'samples/'];
 
 const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
   res.writeHead(status, { 'Content-Type': type, ...extra });

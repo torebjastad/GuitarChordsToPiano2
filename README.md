@@ -31,7 +31,7 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 
 ## Changing voicings
 
-- **Tap a keyboard** to open the editor. There you can pick an inversion (cards are ranked by how well each one fits its neighbours), move either hand up or down an octave, change the left-hand pattern (root, octave, fifth, 5th + 8ve, none), and set how many beats the chord lasts. Changes can apply to **just this chord** or to **every chord with the same name**.
+- **Tap a keyboard** to open the editor. There you can pick an inversion (cards are ranked by how well each one fits its neighbours), move either hand up or down an octave, change the left-hand pattern (root, octave, fifth, 5th + 8ve, none), and set how many beats the chord lasts. Changes can apply to **just this one**, to **this and later** chords with the same name, or to **every** one. Picking one of the wider options also copies the voicing this chord has right now onto the others (with Undo).
 - **Drag sideways on a keyboard** to slide the chord up or down through its inversions. You can undo from the toast that appears.
 - After every edit, the rest of the song is re-optimised around it, so the neighbouring chords still connect smoothly.
 - **Song settings** has transpose, simple triads vs. full chords, hand registers, a "stay centred ↔ move least" slider, finger numbers, note names, next-chord rings and theme.
@@ -39,17 +39,11 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 
 ## The piano sound
 
-`js/piano.js` renders each note from a physical model of a grand piano, once, in a background worker (`js/piano-worker.js`); playing a chord then just plays the cached notes. The model covers:
+The piano is a real grand: the [Salamander Grand Piano](https://sfzinstruments.github.io/pianos/salamander) (a Yamaha C5 recorded by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), as the MP3 set published by Tone.js. There are 30 recordings in `samples/piano/`, one every three semitones, so any note is at most a semitone from its recording. `js/audio.js` loads the ones a song needs when you open it, trims the encoder's lead-in silence so a chord's notes land together, and keeps the first five seconds. The service worker caches them for offline use.
 
-- stiff strings, whose overtones run progressively sharp (inharmonicity), with stretched tuning to match;
-- the hammer striking about 1/8 along the string, and its felt rolling off the upper partials, less so when played harder;
-- the soundboard's weak low-frequency radiation, so bass notes are heard mostly through their overtones;
-- two or three slightly mistuned unison strings, which give the fast-then-slow two-stage decay and the gentle beating of a held chord;
-- upper partials dying faster than the fundamental, so the tone darkens as it rings;
-- "phantom" partials from the strings' lengthwise motion in the bass, and a soft hammer thump and treble knock;
-- dampers that come down when a chord is released or the next one is played, and a small warm room.
+On top of the recordings, Legato adds what a pianist's hands do: dampers that come down when a chord is released or the next one is played (upper partials first), a slightly louder top note with softer, darker inner notes, fingers landing a few milliseconds apart, and a small room.
 
-Chords are voiced the way a pianist plays them: the top note slightly louder, inner notes softer, fingers landing a few milliseconds apart.
+While a recording is still loading, or if it can't be fetched, the note comes from a physical model instead (`js/piano.js`, rendered in `js/piano-worker.js`). It models stiff-string inharmonicity and stretched tuning, the hammer's strike point and felt, soundboard radiation, the two-stage decay of slightly mistuned unison strings, and phantom partials.
 
 After the iPhone screen has been off, iOS can leave web audio silent. Legato starts a fresh audio context on the first tap after you come back, so sound returns without reloading.
 
@@ -77,7 +71,8 @@ js/keyboard.js               SVG keyboards, 88-key overview, mini keyboards
 js/player.js                 practice screen, editor, tempo and settings sheets
 js/library.js, importer.js   song list, import sheet, bookmarklet
 js/store.js                  saving songs, edits and settings
-js/piano.js, piano-worker.js physical piano model, rendered off the main thread
+samples/piano/               Salamander Grand Piano recordings (CC BY 3.0)
+js/piano.js, piano-worker.js physical piano model (fallback), rendered off the main thread
 js/audio.js                  playback, dampers, room, metronome, lookahead clock
 server.js, api/ug.js, lib/   local server and the UG import endpoint
 tools/make-icons.mjs         regenerates the app icons (needs Edge/Chrome)

@@ -1,6 +1,8 @@
 // Offline support: app files are served network-first (so updates land
 // immediately) with the cache as fallback; fonts are cached as they load.
-const CACHE = 'legato-v3';
+const CACHE = 'legato-v4';
+// piano recordings never change: kept across app updates and served from the cache first
+const SAMPLES = 'legato-samples-v1';
 const SHELL = [
   './',
   'index.html',
@@ -38,7 +40,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== SAMPLES).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -50,6 +52,22 @@ self.addEventListener('fetch', (e) => {
   if (url.pathname.includes('/api/')) return; // never cache imports
   const isFont = /fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
   if (url.origin !== location.origin && !isFont) return;
+
+  if (url.pathname.includes('/samples/')) {
+    e.respondWith(
+      caches.open(SAMPLES).then((c) =>
+        c.match(req).then(
+          (hit) =>
+            hit ||
+            fetch(req).then((res) => {
+              if (res.ok) c.put(req, res.clone());
+              return res;
+            }),
+        ),
+      ),
+    );
+    return;
+  }
 
   if (isFont) {
     e.respondWith(

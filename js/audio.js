@@ -1,9 +1,24 @@
-// Web Audio: the piano (notes rendered from the physical model in piano.js),
-// a woodblock-ish metronome, and a lookahead clock that keeps clicks
-// sample-accurate.
+// Web Audio: the piano, a woodblock-ish metronome, and a lookahead clock that
+// keeps clicks sample-accurate.
+//
+// The piano plays recordings of a real grand: the Salamander Grand Piano V3
+// (a Yamaha C5) by Alexander Holm, licensed CC BY 3.0
+// (https://creativecommons.org/licenses/by/3.0/), trimmed here to 5 seconds.
+// There is one recording every three semitones from A0, so any note is at most
+// one semitone from its recording. While a recording is still loading, or if
+// it can't be fetched, the note comes from the physical model in piano.js.
 import { renderNote, renderRate, frequency, dampTau, NO_DAMPER_FROM } from './piano.js';
 
-const MAX_NOTES = 64; // rendered notes kept in memory, roughly 0.4-0.8 MB each
+const MAX_NOTES = 64; // modelled notes kept in memory, roughly 0.4-0.8 MB each
+
+const SAMPLE_DIR = new URL('../samples/piano/', import.meta.url);
+const SAMPLE_SECONDS = 5; // the longest chord plus the damper tail
+const SAMPLE_GAIN = 0.75;
+const MODEL_GAIN = 0.45;
+const LETTERS = ['C', 'Cs', 'D', 'Ds', 'E', 'F', 'Fs', 'G', 'Gs', 'A', 'As', 'B'];
+/** The recorded key closest to this one (recordings sit on A0, C1, D#1, F#1, A1 ...). */
+const sampleFor = (midi) => Math.max(21, Math.min(108, 21 + 3 * Math.round((midi - 21) / 3)));
+const sampleFile = (key) => LETTERS[key % 12] + (Math.floor(key / 12) - 1) + '.mp3';
 
 // seeded noise, so the room sounds the same on every load
 function noise(seed) {
@@ -17,18 +32,21 @@ function noise(seed) {
 }
 
 class AudioEngine {
-  constructor() {
+  /** watch: follow page visibility and taps (the app's engine); off for offline renders. */
+  constructor({ watch = true } = {}) {
     this.ctx = null;
     this.gen = 0; // goes up whenever the audio context is replaced
     this.rate = 48000; // render rate until a context tells us the real one
-    this.notes = new Map(); // midi -> AudioBuffer, least recently used first
+    this.samples = new Map(); // recorded key -> AudioBuffer, or a promise while loading, or null if it failed
+    this.decoder = null;
+    this.notes = new Map(); // modelled notes: midi -> AudioBuffer, least recently used first
     this.queue = [];
     this.busy = null;
     this.worker = undefined;
     this.voices = new Map(); // midi -> the voice sounding on that key
     this.hiddenAt = 0;
     this.stale = false;
-    if (typeof document !== 'undefined') this.watch();
+    if (watch && typeof document !== 'undefined') this.watch();
   }
 
   // ------------------------------------------------------------ context
@@ -61,7 +79,7 @@ class AudioEngine {
     this.ctx = null;
     this.stale = false;
     this.voices.clear();
-    if (old) old.close().catch(() => {});
+    if (old && old.close) old.close().catch(() => {});
   }
 
   /**
@@ -112,7 +130,7 @@ class AudioEngine {
     const room = ctx.createConvolver();
     room.buffer = this.roomImpulse(ctx);
     const wet = ctx.createGain();
-    wet.gain.value = 0.45;
+    wet.gain.value = 0.22; // the recordings carry some of their own room
     this.piano.connect(room);
     room.connect(wet).connect(this.out);
     this.clickBus = ctx.createGain();
@@ -162,18 +180,102 @@ class AudioEngine {
     return buf;
   }
 
-  // ------------------------------------------------------------ rendering notes
+  // ------------------------------------------------------------ recordings
 
-  /** Render these notes ahead of time, most urgent first. */
+  /** Load the recordings these notes need, most urgent first; notes whose recording can't be had get modelled. */
   prepare(midis) {
-    const seen = new Set();
-    const want = [];
+    const byKey = new Map();
     for (const m of midis) {
-      if (seen.has(m) || this.notes.has(m) || m === this.busy) continue;
-      seen.add(m);
-      want.push(m);
+      const k = sampleFor(m);
+      if (!byKey.has(k)) byKey.set(k, new Set());
+      byKey.get(k).add(m);
     }
-    this.queue = want.slice(0, MAX_NOTES - 8);
+    for (const [k, notes] of byKey) {
+      Promise.resolve(this.loadSample(k)).then((buf) => {
+        if (!buf) this.prepareModel([...notes]);
+      });
+    }
+  }
+
+  loadSample(key) {
+    if (this.samples.has(key)) return this.samples.get(key);
+    const p = fetch(new URL(sampleFile(key), SAMPLE_DIR))
+      .then((r) => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      })
+      .then((data) => this.decode(data))
+      .then((buf) => {
+        const t = this.trim(buf);
+        this.samples.set(key, t);
+        return t;
+      })
+      .catch(() => {
+        // offline or blocked: use the model, and try the recording again a little later
+        this.samples.set(key, null);
+        setTimeout(() => this.samples.get(key) === null && this.samples.delete(key), 20000);
+        return null;
+      });
+    this.samples.set(key, p);
+    return p;
+  }
+
+  /** Decode with a context of our own, so it works before any tap and survives the live context being replaced. */
+  decode(data) {
+    if (!this.decoder) {
+      const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+      this.decoder = new OAC(2, 1, this.rate);
+    }
+    return new Promise((resolve, reject) => {
+      const p = this.decoder.decodeAudioData(data, resolve, reject);
+      if (p && p.catch) p.catch(reject);
+    });
+  }
+
+  newBuffer(channels, length, rate) {
+    try {
+      return new AudioBuffer({ numberOfChannels: channels, length, sampleRate: rate });
+    } catch {
+      return (this.ctx || this.decoder).createBuffer(channels, length, rate);
+    }
+  }
+
+  /** Cut the encoder's lead-in silence (so a chord's notes land together) and keep the first 5 seconds. */
+  trim(buf) {
+    const rate = buf.sampleRate;
+    const chans = Math.min(2, buf.numberOfChannels);
+    const src = [];
+    for (let c = 0; c < chans; c++) src.push(buf.getChannelData(c));
+    const scan = Math.min(src[0].length, rate);
+    let peak = 0;
+    for (const d of src) for (let i = 0; i < scan; i++) peak = Math.max(peak, Math.abs(d[i]));
+    let onset = 0;
+    find: for (let i = 0; i < scan; i++) {
+      for (const d of src) {
+        if (Math.abs(d[i]) > peak * 0.02) {
+          onset = i;
+          break find;
+        }
+      }
+    }
+    onset = Math.max(0, onset - Math.round(0.002 * rate));
+    const len = Math.min(src[0].length - onset, Math.round(SAMPLE_SECONDS * rate));
+    const out = this.newBuffer(2, len, rate);
+    const fade = Math.min(len, Math.round(0.3 * rate));
+    for (let c = 0; c < 2; c++) {
+      const o = out.getChannelData(c);
+      o.set(src[Math.min(c, chans - 1)].subarray(onset, onset + len));
+      for (let i = 0; i < fade; i++) o[len - 1 - i] *= i / fade;
+    }
+    return out;
+  }
+
+  // ------------------------------------------------------------ modelled notes (fallback)
+
+  prepareModel(midis) {
+    for (const m of midis) {
+      if (!this.notes.has(m) && m !== this.busy && !this.queue.includes(m)) this.queue.push(m);
+    }
     this.pump();
   }
 
@@ -255,11 +357,17 @@ class AudioEngine {
    */
   key(midi, t, dur, vel) {
     const ctx = this.ctx;
-    const buffer = this.buffer(midi);
-    if (!ctx || !buffer) return;
+    if (!ctx) return;
+    const rec = this.samples.get(sampleFor(midi));
+    const sampled = typeof AudioBuffer !== 'undefined' && rec instanceof AudioBuffer;
+    if (!sampled && rec === undefined) this.loadSample(sampleFor(midi));
+    const buffer = sampled ? rec : this.buffer(midi);
+    if (!buffer) return;
+    const rate = sampled ? 2 ** ((midi - sampleFor(midi)) / 12) : 1;
     const f0 = frequency(midi);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.playbackRate.value = rate;
     // a softer blow meets softer felt, so fewer overtones (renders are struck firmly)
     const tone = ctx.createBiquadFilter();
     tone.type = 'lowpass';
@@ -267,10 +375,11 @@ class AudioEngine {
     const bright = vel >= 0.7 ? 18000 : Math.max(f0 * 5, 18000 * (vel / 0.7) ** 3);
     tone.frequency.value = Math.min(bright, ctx.sampleRate * 0.45);
     const amp = ctx.createGain();
-    amp.gain.value = 0.45 * (vel / 0.7) ** 2;
+    amp.gain.value = (sampled ? SAMPLE_GAIN : MODEL_GAIN) * (vel / 0.7) ** 2;
     src.connect(tone).connect(amp);
     let last = amp;
-    if (ctx.createStereoPanner) {
+    if (!sampled && ctx.createStereoPanner) {
+      // the recordings are already in stereo; modelled notes are placed by pitch
       // bass to the left and treble to the right, as the player hears it
       const pan = ctx.createStereoPanner();
       pan.pan.value = Math.max(-0.45, Math.min(0.45, (midi - 64) / 60));
@@ -280,7 +389,7 @@ class AudioEngine {
     last.connect(this.piano);
     src.start(t);
 
-    const v = { src, amp, tone, f0, end: t + buffer.duration };
+    const v = { src, amp, tone, f0, end: t + buffer.duration / rate };
     const prev = this.voices.get(midi);
     if (prev && prev.end > t) this.damp(prev, t, 0.012); // the hammer stops the string it strikes again
     this.voices.set(midi, v);
@@ -344,7 +453,7 @@ class AudioEngine {
 }
 
 export const audio = new AudioEngine();
-export { AudioEngine };
+export { AudioEngine, sampleFor, sampleFile };
 
 /**
  * Beat clock. Positions are in beats; beat 0 is the first chord, the

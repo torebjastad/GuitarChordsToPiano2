@@ -710,6 +710,32 @@ export function mountPlayer(root, song, app) {
     afterEdit(true);
   }
 
+  /** Undo for edits that reach several chords: the whole edit set before the change. */
+  function restoreEdits(snap) {
+    song.edits = JSON.parse(snap);
+    timing();
+    buildLane();
+    afterEdit(true);
+    S.editorRefresh?.();
+  }
+
+  /** Chords an edit reaches: this one, this and the later ones with the same name, or every one. */
+  function scopeTargets(i, scope) {
+    if (scope === 'one') return [i];
+    const name = S.events[i].orig;
+    return S.events.filter((e) => e.orig === name && (scope === 'all' || e.i >= i)).map((e) => e.i);
+  }
+
+  /** This chord's current voicing, as an edit that can be copied onto others. */
+  function voicingPatch(i) {
+    const sol = S.solution[i];
+    const pin = pinFor(i) || {};
+    const patch = { rh: sol.rh.slice(), rhShape: sol.shape };
+    if (pin.lh) Object.assign(patch, { lh: sol.lh.slice(), lhStyle: sol.lhStyle });
+    else if (pin.lhStyle) patch.lhStyle = pin.lhStyle;
+    return patch;
+  }
+
   function prune(obj) {
     for (const k of Object.keys(obj)) if (obj[k] === undefined) delete obj[k];
     return Object.keys(obj).length ? obj : null;
@@ -732,9 +758,11 @@ export function mountPlayer(root, song, app) {
         else delete song.edits.inst[k];
       });
     } else {
-      const inst = prune({ ...(song.edits.inst[i] || {}), ...patch });
-      if (inst) song.edits.inst[i] = inst;
-      else delete song.edits.inst[i];
+      for (const k of scopeTargets(i, scope)) {
+        const inst = prune({ ...(song.edits.inst[k] || {}), ...patch });
+        if (inst) song.edits.inst[k] = inst;
+        else delete song.edits.inst[k];
+      }
     }
     afterEdit(false);
   }
@@ -843,9 +871,11 @@ export function mountPlayer(root, song, app) {
     }
     markHint('tap');
     const same = S.events.filter((e) => e.orig === ev.orig).length;
-    let scope = 'one';
+    const later = S.events.filter((e) => e.orig === ev.orig && e.i > i).length;
+    // a chord set for every instance opens in that mode
+    let scope = song.edits.byName[ev.orig] && !song.edits.inst[i] ? 'all' : 'one';
     let alts = null;
-    const sh = openSheet({ title: 'Voicing', className: 'editor' });
+    const sh = openSheet({ title: 'Voicing', className: 'editor', onClose: () => (S.editorRefresh = null) });
     const sectionName = (() => {
       const b = S.parsed.blocks[ev.section];
       return b && b.type === 'section' ? b.name : '';
@@ -894,7 +924,12 @@ export function mountPlayer(root, song, app) {
         </div>
         ${
           same > 1
-            ? `<div class="scope" role="tablist"><button data-scope="one" class="${scope === 'one' ? 'on' : ''}">Just this one</button><button data-scope="all" class="${scope === 'all' ? 'on' : ''}">Every ${esc(prettyChord(ev.name))} <i>${same}</i></button></div>`
+            ? `<div class="scope${later && later < same - 1 ? ' three' : ''}" role="tablist" aria-label="Apply changes to">
+                <button data-scope="one" class="${scope === 'one' ? 'on' : ''}">Just this one</button>
+                ${later && later < same - 1 ? `<button data-scope="rest" class="${scope === 'rest' ? 'on' : ''}">This and later <i>${later + 1}</i></button>` : ''}
+                <button data-scope="all" class="${scope === 'all' ? 'on' : ''}">Every ${esc(prettyChord(ev.name))} <i>${same}</i></button>
+              </div>
+              <p class="scope-note">${scope === 'one' ? 'Changes apply to this chord only.' : `Every change here also applies to ${scope === 'all' ? `all ${same}` : `the ${later + 1} from here on`}.`}</p>`
             : ''
         }
         <section class="ed-sec${focus === 'rh' ? ' focus' : ''}">
@@ -923,13 +958,35 @@ export function mountPlayer(root, song, app) {
       }
     };
     render();
+    S.editorRefresh = () => {
+      computeAlts();
+      render();
+    };
 
     sh.body.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.disabled) return;
       const sol = S.solution[i];
       if (b.dataset.scope) {
-        scope = b.dataset.scope;
+        const next = b.dataset.scope;
+        if (next !== scope) {
+          const prev = scope;
+          scope = next;
+          // copy the voicing this chord has now onto the others right away
+          if (scope !== 'one') {
+            const before = JSON.stringify(song.edits);
+            const n = scopeTargets(i, scope).length;
+            applyPin(i, scope, voicingPatch(i));
+            computeAlts();
+            toast(`${n} ${prettyChord(ev.name)} chords now play like this`, {
+              action: 'Undo',
+              onAction: () => {
+                scope = prev;
+                restoreEdits(before);
+              },
+            });
+          }
+        }
       } else if (b.dataset.k != null) {
         const c = alts.list[+b.dataset.k];
         applyPin(i, scope, { rh: c.notes, rhShape: c.shape });
@@ -953,8 +1010,7 @@ export function mountPlayer(root, song, app) {
         if (settings.playChords) playEvent(i);
       } else if (b.dataset.dur) {
         const beats = +b.dataset.dur;
-        const targets = scope === 'all' ? S.events.filter((x) => x.orig === ev.orig).map((x) => x.i) : [i];
-        for (const k of targets) {
+        for (const k of scopeTargets(i, scope)) {
           if (beats === song.prefs.beatsPerChord) delete song.edits.dur[k];
           else song.edits.dur[k] = beats;
         }
@@ -971,8 +1027,10 @@ export function mountPlayer(root, song, app) {
             }
           });
         } else {
-          delete song.edits.inst[i];
-          delete song.edits.dur[i];
+          for (const k of scopeTargets(i, scope)) {
+            delete song.edits.inst[k];
+            delete song.edits.dur[k];
+          }
         }
         timing();
         buildLane();
@@ -1112,7 +1170,8 @@ export function mountPlayer(root, song, app) {
         <div class="set-group">
           <button class="btn ghost wide" data-reset-all ${Object.keys(song.edits.inst).length || Object.keys(song.edits.byName).length || Object.keys(song.edits.dur).length ? '' : 'disabled'}>${icon('reset')}Reset all my voicing edits</button>
           ${song.url ? `<a class="btn ghost wide" href="${esc(song.url)}" target="_blank" rel="noopener">${icon('link')}Open the original tab</a>` : ''}
-        </div>`;
+        </div>
+        <p class="credit">Piano sound: <a href="https://sfzinstruments.github.io/pianos/salamander" target="_blank" rel="noopener">Salamander Grand Piano</a> by Alexander Holm, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, trimmed.</p>`;
     };
     const toggle = (key, label, hint) =>
       `<label class="set-row toggle"><div><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</div><input type="checkbox" data-set="${key}" ${settings[key] ? 'checked' : ''}><i></i></label>`;

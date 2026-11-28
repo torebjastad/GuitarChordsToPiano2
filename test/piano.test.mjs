@@ -42,3 +42,15 @@ assert.ok(dampTau(30) > dampTau(80));
 // renders stay quick enough to do on demand
 assert.ok(slowest < 400, `slowest render ${slowest.toFixed(0)} ms`);
 console.log(`piano tests passed (slowest render ${slowest.toFixed(0)} ms)`);
+
+// every key on the piano has a recording at most a semitone away, and the file is there
+{
+  const { existsSync } = await import('node:fs');
+  const { sampleFor, sampleFile } = await import('../js/audio.js');
+  for (let m = 21; m <= 108; m++) {
+    const k = sampleFor(m);
+    assert.ok(Math.abs(m - k) <= 1, `key ${m} is ${m - k} semitones from its recording`);
+    assert.ok(existsSync(new URL(`../samples/piano/${sampleFile(k)}`, import.meta.url)), `missing ${sampleFile(k)}`);
+  }
+  console.log('piano recordings cover all 88 keys');
+}
