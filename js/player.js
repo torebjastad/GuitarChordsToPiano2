@@ -1,0 +1,1223 @@
+// The practice screen.
+import { parseChord, transposeChordName, noteName, noteLabel, prettyChord } from './music.js';
+import { parseSong } from './parser.js';
+import { solve, rhAlternatives, lhAlternatives, rhLadder, shapeLabel, shapeShort, LH_STYLES, movement } from './voicing.js';
+import { keyboardSVG, overviewSVG, miniSVG, whiteIndex, windowFor } from './keyboard.js';
+import { renderLyrics } from './lyrics.js';
+import { icon } from './icons.js';
+import { chordHTML, esc, clamp, openSheet, toast, holdRepeat, anySheetOpen } from './ui.js';
+import { audio, Clock } from './audio.js';
+
+const isNC = (n) => /^N\.?C\.?$/i.test(n);
+const pretty = (n) => n.replace('#', '♯').replace(/([A-G])b/, '$1♭');
+
+export function mountPlayer(root, song, app) {
+  const settings = app.settings;
+  const S = {
+    parsed: parseSong(song.content),
+    events: [],
+    solution: [],
+    starts: [],
+    startMap: new Map(),
+    total: 0,
+    idx: 0,
+    playing: false,
+    clock: null,
+    free: null,
+    win: { n: 12, rh: null, lh: null },
+    view: { rh: null, lh: null },
+    lyr: null,
+    lastUserScroll: 0,
+    raf: 0,
+    wake: null,
+    ppb: 16,
+    taps: [],
+  };
+
+  // ------------------------------------------------------------ data
+
+  function compute() {
+    const t = song.prefs.transpose || 0;
+    S.events = S.parsed.events.map((e, i) => {
+      const name = isNC(e.name) ? 'N.C.' : transposeChordName(e.name, t);
+      const chord = isNC(name) ? null : parseChord(name);
+      return { ...e, i, orig: e.name, name, chord };
+    });
+    timing();
+    resolve();
+  }
+
+  const durOf = (i) => song.edits.dur[i] ?? song.prefs.beatsPerChord;
+
+  function timing() {
+    S.starts = [];
+    S.startMap = new Map();
+    let b = 0;
+    S.events.forEach((e, i) => {
+      S.starts.push(b);
+      S.startMap.set(b, i);
+      b += durOf(i);
+    });
+    S.total = b;
+  }
+
+  function pinFor(i) {
+    const e = S.events[i];
+    const bn = song.edits.byName[e.orig] || {};
+    const inst = song.edits.inst[i] || {};
+    const p = {
+      rh: inst.rh || bn.rh,
+      rhShape: inst.rh ? inst.rhShape : bn.rhShape,
+      lh: inst.lh || bn.lh,
+      lhStyle: inst.lhStyle || bn.lhStyle,
+    };
+    return p.rh || p.lh || p.lhStyle ? p : null;
+  }
+
+  const hasEdit = (i) => {
+    const e = S.events[i];
+    const inst = song.edits.inst[i];
+    return !!((inst && Object.keys(inst).length) || song.edits.byName[e.orig] || song.edits.dur[i] != null);
+  };
+
+  function resolve() {
+    S.solution = solve(S.events, song.prefs.voicing, pinFor).result;
+    computeWindows();
+  }
+
+  const nextIndex = (i) => (i + 1 < S.events.length ? i + 1 : null);
+  const prevChordIndex = (i) => {
+    for (let k = i - 1; k >= 0; k--) if (S.solution[k]) return k;
+    return null;
+  };
+
+  // ------------------------------------------------------------ DOM
+
+  root.innerHTML = `
+  <div class="player" data-mode="${song.prefs.mode}">
+    <header class="p-head">
+      <button class="icon-btn" data-act="back" aria-label="Back to songs">${icon('back')}</button>
+      <div class="p-title"><div class="t"></div><div class="a"></div></div>
+      <button class="icon-btn" data-act="settings" aria-label="Song settings">${icon('sliders')}</button>
+    </header>
+    <div class="overview" aria-hidden="true"><svg></svg></div>
+    <section class="stage">
+      <div class="chord-row">
+        <button class="now" data-act="edit" aria-label="Edit voicing">
+          <span class="now-name"></span>
+          <span class="now-meta"></span>
+        </button>
+        <button class="next-card" data-act="next-card" aria-label="Next chord">
+          <span class="lbl">Next</span>
+          <span class="nm"></span>
+          <span class="cd"><svg viewBox="0 0 36 36"><circle class="cd-bg" cx="18" cy="18" r="15.5"/><circle class="cd-fg" cx="18" cy="18" r="15.5"/></svg><b></b></span>
+        </button>
+      </div>
+      <div class="beats" aria-hidden="true"></div>
+      <div class="kb kb-rh" data-hand="rh"><svg></svg><span class="hand-tag">R</span><span class="rest">rest</span></div>
+      <div class="kb kb-lh" data-hand="lh"><svg></svg><span class="hand-tag">L</span><span class="rest">rest</span></div>
+      <div class="countin" aria-live="polite"></div>
+    </section>
+    <div class="lane"><div class="lane-track"></div><div class="playhead"></div></div>
+    <main class="lyrics"></main>
+    <footer class="transport">
+      <div class="mode-seg" role="tablist" aria-label="Practice mode">
+        <button role="tab" data-mode="step">Step</button>
+        <button role="tab" data-mode="auto">Auto</button>
+        <span class="thumb"></span>
+      </div>
+      <button class="icon-btn t-prev" data-act="prev" aria-label="Previous chord">${icon('prev')}</button>
+      <button class="main-btn" data-act="main"><span class="mb-step">${icon('step')}<span>Next</span></span><span class="mb-play">${icon('play')}</span><span class="mb-pause">${icon('pause')}</span></button>
+      <button class="icon-btn t-next" data-act="next" aria-label="Next chord">${icon('next')}</button>
+      <div class="t-right">
+        <button class="tempo-chip" data-act="tempo" aria-label="Tempo"><b></b><span>bpm</span></button>
+        <button class="icon-btn metro" data-act="metro" aria-label="Metronome" aria-pressed="false">${icon('metronome')}</button>
+      </div>
+    </footer>
+  </div>`;
+
+  const $ = (s) => root.querySelector(s);
+  const els = {
+    player: $('.player'),
+    title: $('.p-title .t'),
+    artist: $('.p-title .a'),
+    overview: $('.overview svg'),
+    nowName: $('.now-name'),
+    nowMeta: $('.now-meta'),
+    nextName: $('.next-card .nm'),
+    nextCard: $('.next-card'),
+    cdFg: $('.cd-fg'),
+    cdNum: $('.cd b'),
+    beats: $('.beats'),
+    rh: $('.kb-rh'),
+    lh: $('.kb-lh'),
+    countin: $('.countin'),
+    lane: $('.lane'),
+    track: $('.lane-track'),
+    lyrics: $('.lyrics'),
+    tempo: $('.tempo-chip b'),
+    metro: $('.metro'),
+  };
+
+  // ------------------------------------------------------------ header
+
+  function renderHeader() {
+    els.title.textContent = song.title;
+    const bits = [];
+    if (song.artist) bits.push(song.artist);
+    const t = song.prefs.transpose || 0;
+    if (song.capo && t === song.capo) bits.push(`Capo ${song.capo} applied`);
+    else if (t) bits.push(`Transposed ${t > 0 ? '+' : ''}${t}`);
+    els.artist.textContent = bits.join(' · ');
+    els.tempo.textContent = song.prefs.bpm;
+    els.metro.setAttribute('aria-pressed', settings.metronome ? 'true' : 'false');
+    els.beats.innerHTML = '<i></i>'.repeat(song.prefs.beatsPerBar);
+  }
+
+  // ------------------------------------------------------------ keyboards
+
+  function computeWindows() {
+    const width = els.rh.clientWidth || 360;
+    const minN = clamp(Math.round(width / 31), 10, 30);
+    const maxN = clamp(Math.floor(width / 21), minN, 44);
+    const span = (hand) => {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const r of S.solution) if (r) for (const m of r[hand]) (lo = Math.min(lo, m)), (hi = Math.max(hi, m));
+      return [lo, hi];
+    };
+    const need = ([lo, hi]) => (lo === Infinity ? 0 : whiteIndex(hi) - whiteIndex(lo) + 3);
+    const sr = span('rh');
+    const sl = span('lh');
+    const n = clamp(Math.max(minN, need(sr), need(sl)), minN, maxN);
+    S.win.n = n;
+    const mk = (s, def) =>
+      s[0] === Infinity
+        ? { fixed: true, w0: windowFor(def[0], def[1], n) }
+        : need(s) <= n
+          ? { fixed: true, w0: windowFor(s[0], s[1], n) }
+          : { fixed: false, w0: null };
+    S.win.rh = mk(sr, [60, 72]);
+    S.win.lh = mk(sl, [36, 48]);
+  }
+
+  function targetWindow(hand) {
+    const W = S.win[hand];
+    if (W.fixed) return W.w0;
+    const n = S.win.n;
+    const cur = S.solution[S.idx]?.[hand] || [];
+    const ni = nextIndex(S.idx);
+    const nxt = (ni != null && S.solution[ni]?.[hand]) || [];
+    const fits = (notes, w0) => !notes.length || (whiteIndex(Math.min(...notes)) >= w0 + 1 && whiteIndex(Math.max(...notes)) <= w0 + n - 2);
+    const both = [...cur, ...nxt];
+    if (W.w0 != null && fits(both, W.w0)) return W.w0;
+    if (!both.length) return W.w0 ?? windowFor(hand === 'rh' ? 60 : 36, hand === 'rh' ? 72 : 48, n);
+    const lo = Math.min(...both);
+    const hi = Math.max(...both);
+    if (whiteIndex(hi) - whiteIndex(lo) + 3 <= n) W.w0 = windowFor(lo, hi, n);
+    else if (cur.length) W.w0 = windowFor(Math.min(...cur), Math.max(...cur), n);
+    return W.w0;
+  }
+
+  let tweenRaf = 0;
+  function drawHands(animate = true) {
+    const goals = { rh: targetWindow('rh'), lh: targetWindow('lh') };
+    const from = { rh: S.view.rh ?? goals.rh, lh: S.view.lh ?? goals.lh };
+    cancelAnimationFrame(tweenRaf);
+    const t0 = performance.now();
+    const dur = animate && (from.rh !== goals.rh || from.lh !== goals.lh) ? 260 : 0;
+    const step = (now) => {
+      const k = dur ? Math.min(1, (now - t0) / dur) : 1;
+      const e = 1 - Math.pow(1 - k, 3);
+      S.view.rh = from.rh + (goals.rh - from.rh) * e;
+      S.view.lh = from.lh + (goals.lh - from.lh) * e;
+      drawHand('rh');
+      drawHand('lh');
+      drawOverview();
+      if (k < 1) tweenRaf = requestAnimationFrame(step);
+    };
+    step(t0);
+  }
+
+  function drawHand(hand) {
+    const el = els[hand];
+    const svg = el.querySelector('svg');
+    const W = el.clientWidth;
+    const H = el.clientHeight;
+    if (!W || !H) return;
+    const ev = S.events[S.idx];
+    const sol = S.solution[S.idx];
+    const ni = nextIndex(S.idx);
+    const nsol = ni != null ? S.solution[ni] : null;
+    const notes = sol ? sol[hand] : [];
+    const fingers = sol ? (hand === 'rh' ? sol.fingersR : sol.fingersL) : [];
+    const nextNotes = settings.ghosts && nsol ? nsol[hand] : [];
+    const flat = ev && ev.chord ? ev.chord.flat : false;
+    const on = notes.map((m, k) => ({
+      midi: m,
+      finger: fingers[k],
+      label: settings.noteNames ? pretty(noteName(m, flat)) : '',
+    }));
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = keyboardSVG({
+      width: W,
+      height: H,
+      w0: S.view[hand],
+      n: S.win.n,
+      on,
+      ghost: new Set(nextNotes.filter((m) => !notes.includes(m))),
+      hold: new Set(nextNotes.filter((m) => notes.includes(m))),
+      fingers: settings.fingers,
+      uid: hand,
+    });
+    el.classList.toggle('is-rest', !notes.length);
+  }
+
+  function drawOverview() {
+    const svg = els.overview;
+    const W = svg.parentNode.clientWidth;
+    const H = svg.parentNode.clientHeight || 30;
+    if (!W) return;
+    const sol = S.solution[S.idx];
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.innerHTML = overviewSVG({
+      width: W,
+      height: H,
+      rh: sol ? sol.rh : [],
+      lh: sol ? sol.lh : [],
+      rhWin: [S.view.rh, S.win.n],
+      lhWin: [S.view.lh, S.win.n],
+    });
+  }
+
+  // ------------------------------------------------------------ stage
+
+  function renderStage(opts = {}) {
+    const i = S.idx;
+    const ev = S.events[i];
+    const sol = S.solution[i];
+    els.nowName.innerHTML = ev ? chordHTML(ev.name) : '';
+    // meta: inversion + what to hold from the previous chord
+    const meta = [];
+    if (sol) {
+      meta.push(`<span class="pill">${esc(shapeShort(sol.shape))}</span>`);
+      const pi = prevChordIndex(i);
+      if (pi != null) {
+        const prev = S.solution[pi];
+        const held = sol.rh.filter((m) => prev.rh.includes(m));
+        const flat = ev.chord ? ev.chord.flat : false;
+        if (held.length === sol.rh.length && held.length === prev.rh.length) meta.push('<span class="hold">same hand shape</span>');
+        else if (held.length) meta.push(`<span class="hold">keep ${held.map((m) => pretty(noteName(m, flat))).join(' ')}</span>`);
+        else meta.push(`<span class="hold move">move hand</span>`);
+      }
+      if (hasEdit(i)) meta.push(`<span class="edited-tag">${icon('pin')}edited</span>`);
+    } else if (ev) {
+      meta.push('<span class="hold">no chord</span>');
+    }
+    els.nowMeta.innerHTML = meta.join('');
+    const ni = nextIndex(i);
+    els.nextName.innerHTML = ni != null ? chordHTML(S.events[ni].name) : '<span class="end">End</span>';
+    els.nextCard.classList.toggle('is-end', ni == null);
+    drawHands(opts.animate !== false);
+    highlightLyrics(opts.scroll !== false);
+    laneMark();
+    if (!S.playing) {
+      laneSet(S.starts[i] || 0, true);
+      setCountdown(null);
+    }
+  }
+
+  // ------------------------------------------------------------ lyrics
+
+  function buildLyrics() {
+    S.lyr = renderLyrics(els.lyrics, S.parsed, S.events.map((e) => e.name), hasEdit);
+    highlightLyrics(false);
+    requestAnimationFrame(() => scrollToCurrent(false));
+  }
+
+  let curSeg = null;
+  let nxtSeg = null;
+  function highlightLyrics(scroll) {
+    if (!S.lyr) return;
+    curSeg?.classList.remove('cur');
+    nxtSeg?.classList.remove('nxt');
+    curSeg = S.lyr.segs.get(S.idx) || null;
+    nxtSeg = S.lyr.segs.get(S.idx + 1) || null;
+    curSeg?.classList.add('cur');
+    nxtSeg?.classList.add('nxt');
+    for (const ln of S.lyr.lines) {
+      const first = +ln.dataset.first;
+      const last = +ln.dataset.last;
+      ln.classList.toggle('past', last < S.idx);
+      ln.classList.toggle('active', first <= S.idx && S.idx <= last);
+    }
+    if (scroll) scrollToCurrent(true);
+  }
+
+  function scrollToCurrent(smooth) {
+    if (!curSeg) return;
+    if (performance.now() - S.lastUserScroll < 2500) return;
+    const box = els.lyrics.getBoundingClientRect();
+    const r = curSeg.getBoundingClientRect();
+    const target = els.lyrics.scrollTop + (r.top - box.top) - box.height * 0.28;
+    S.autoScrolling = performance.now();
+    els.lyrics.scrollTo({ top: Math.max(0, target), behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  els.lyrics.addEventListener('scroll', () => {
+    if (S.autoScrolling && performance.now() - S.autoScrolling < 900) return;
+    S.lastUserScroll = performance.now();
+  }, { passive: true });
+
+  els.lyrics.addEventListener('click', (e) => {
+    const seg = e.target.closest('.seg[data-ev]');
+    const sec = e.target.closest('.sec[data-jump]');
+    const target = seg ? +seg.dataset.ev : sec ? +sec.dataset.jump : null;
+    if (target == null) return;
+    S.lastUserScroll = 0;
+    go(target, { sound: true });
+  });
+
+  // ------------------------------------------------------------ lane (timeline)
+
+  function buildLane() {
+    const w = els.lane.clientWidth || 360;
+    S.ppb = w < 520 ? 15 : 20;
+    const bar = song.prefs.beatsPerBar * S.ppb;
+    els.track.style.width = `${S.total * S.ppb + w}px`;
+    els.track.style.setProperty('--bar', `${bar}px`);
+    els.track.style.setProperty('--beat', `${S.ppb}px`);
+    els.track.innerHTML = S.events
+      .map(
+        (e, i) =>
+          `<button class="blk${e.chord ? '' : ' nc'}" data-ev="${i}" style="left:${S.starts[i] * S.ppb}px;width:${Math.max(8, durOf(i) * S.ppb - 3)}px" tabindex="-1">${chordHTML(e.name)}</button>`,
+      )
+      .join('');
+    S.blocks = [...els.track.children];
+    laneMark();
+    laneSet(S.playing && S.clock ? S.clock.position() : S.starts[S.idx] || 0, false);
+  }
+
+  let laneCur = null;
+  let laneNxt = null;
+  function laneMark() {
+    if (!S.blocks) return;
+    laneCur?.classList.remove('cur');
+    laneNxt?.classList.remove('nxt');
+    laneCur = S.blocks[S.idx] || null;
+    laneNxt = S.blocks[S.idx + 1] || null;
+    laneCur?.classList.add('cur');
+    laneNxt?.classList.add('nxt');
+  }
+
+  function laneSet(pos, animate) {
+    const x = els.lane.clientWidth * 0.26 - pos * S.ppb;
+    els.track.classList.toggle('anim', !!animate);
+    els.track.style.transform = `translate3d(${x.toFixed(1)}px,0,0)`;
+  }
+
+  els.track.addEventListener('click', (e) => {
+    const b = e.target.closest('.blk');
+    if (b) go(+b.dataset.ev, { sound: true });
+  });
+
+  // ------------------------------------------------------------ navigation
+
+  function go(i, o = {}) {
+    i = clamp(i, 0, S.events.length - 1);
+    const changed = i !== S.idx;
+    S.idx = i;
+    song.pos = i;
+    app.saveSoon();
+    if (S.playing && !o.fromClock) {
+      S.clock.jump(S.starts[i]);
+      if (settings.playChords) playEvent(i);
+    } else if (!S.playing && o.sound && settings.playChords) playEvent(i);
+    if (changed || o.force) renderStage();
+  }
+
+  function playEvent(i) {
+    const sol = S.solution[i];
+    if (!sol) return;
+    const secs = (durOf(i) * 60) / song.prefs.bpm;
+    audio.chord([...sol.lh, ...sol.rh], undefined, Math.min(secs * 0.95, 3));
+  }
+
+  // ------------------------------------------------------------ transport
+
+  function setMode(mode) {
+    if (mode === song.prefs.mode) return;
+    if (S.playing) stop();
+    song.prefs.mode = mode;
+    els.player.dataset.mode = mode;
+    app.saveSoon();
+    syncFree();
+  }
+
+  function onBeat(b, t) {
+    const bpb = song.prefs.beatsPerBar;
+    const counting = S.playing && b < S.clock.songStart;
+    if (settings.metronome || counting) audio.click(t, ((b % bpb) + bpb) % bpb === 0, settings.metroVol);
+    if (S.playing && !counting && settings.playChords) {
+      const i = S.startMap.get(b);
+      if (i != null && S.solution[i]) {
+        const sol = S.solution[i];
+        audio.chord([...sol.lh, ...sol.rh], t, Math.min((durOf(i) * 60) / song.prefs.bpm * 0.95, 3.2));
+      }
+    }
+    if (!S.playing) pulseBeat(b, t);
+  }
+
+  function pulseBeat(b, t) {
+    const delay = Math.max(0, (t - audio.now) * 1000);
+    setTimeout(() => setBeatDot(b), delay);
+  }
+
+  function setBeatDot(b) {
+    if (b === S.lastBeat) return;
+    S.lastBeat = b;
+    const bpb = song.prefs.beatsPerBar;
+    const k = ((Math.floor(b) % bpb) + bpb) % bpb;
+    [...els.beats.children].forEach((d, j) => d.classList.toggle('on', j === k));
+    els.beats.classList.add('live');
+  }
+
+  function play() {
+    if (!audio.ensure()) {
+      toast('Audio is not available in this browser');
+    }
+    stopFree();
+    if (S.idx >= S.events.length - 1 && S.idx > 0) go(0, { force: true });
+    S.playing = true;
+    S.lastBeat = null;
+    els.player.classList.add('is-playing');
+    S.clock = new Clock(song.prefs.bpm, onBeat);
+    S.clock.start(S.starts[S.idx], settings.countIn ? song.prefs.beatsPerBar : 0);
+    wake(true);
+    S.lastUserScroll = 0;
+    loop();
+  }
+
+  function stop() {
+    S.playing = false;
+    els.player.classList.remove('is-playing');
+    S.clock?.stop();
+    S.clock = null;
+    cancelAnimationFrame(S.raf);
+    els.countin.classList.remove('show');
+    setCountdown(null);
+    wake(false);
+    laneSet(S.starts[S.idx] || 0, true);
+    syncFree();
+  }
+
+  function loop() {
+    if (!S.playing) return;
+    const pos = S.clock.position();
+    const songStart = S.clock.songStart;
+    if (pos < songStart) {
+      const n = Math.ceil(songStart - pos);
+      els.countin.textContent = n;
+      els.countin.classList.add('show');
+    } else {
+      els.countin.classList.remove('show');
+      if (pos >= S.total) {
+        go(S.events.length - 1, { fromClock: true });
+        stop();
+        return;
+      }
+      // binary search the current event
+      let lo = 0;
+      let hi = S.starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (S.starts[mid] <= pos + 1e-6) lo = mid;
+        else hi = mid - 1;
+      }
+      if (lo !== S.idx) go(lo, { fromClock: true });
+      const start = S.starts[S.idx];
+      const d = durOf(S.idx);
+      setCountdown((pos - start) / d, Math.ceil(start + d - pos - 1e-6));
+    }
+    setBeatDot(Math.floor(pos));
+    laneSet(Math.max(pos, -1), false);
+    S.raf = requestAnimationFrame(loop);
+  }
+
+  function setCountdown(frac, beatsLeft) {
+    const C = 2 * Math.PI * 15.5;
+    if (frac == null) {
+      els.cdFg.style.strokeDashoffset = C;
+      els.cdNum.textContent = '';
+      els.nextCard.classList.remove('counting');
+      return;
+    }
+    els.cdFg.style.strokeDasharray = C;
+    els.cdFg.style.strokeDashoffset = (C * (1 - clamp(frac, 0, 1))).toFixed(1);
+    els.cdNum.textContent = beatsLeft;
+    els.nextCard.classList.add('counting');
+  }
+
+  // metronome running on its own in step mode
+  function syncFree() {
+    const want = settings.metronome && !S.playing;
+    if (want && !S.free) {
+      if (!audio.ensure()) return;
+      S.free = new Clock(song.prefs.bpm, onBeat);
+      S.free.start(0, 0);
+    } else if (!want && S.free) stopFree();
+  }
+  function stopFree() {
+    S.free?.stop();
+    S.free = null;
+    els.beats.classList.remove('live');
+  }
+
+  async function wake(on) {
+    try {
+      if (on && 'wakeLock' in navigator) S.wake = await navigator.wakeLock.request('screen');
+      else if (!on && S.wake) {
+        await S.wake.release();
+        S.wake = null;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function setBpm(bpm) {
+    bpm = clamp(Math.round(bpm), 30, 260);
+    song.prefs.bpm = bpm;
+    S.clock?.setBpm(bpm);
+    S.free?.setBpm(bpm);
+    els.tempo.textContent = bpm;
+    app.saveSoon();
+    return bpm;
+  }
+
+  root.querySelector('.transport').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.mode) return setMode(b.dataset.mode);
+    const act = b.dataset.act;
+    if (act === 'prev') go(S.idx - 1, { sound: true });
+    else if (act === 'next') go(S.idx + 1, { sound: true });
+    else if (act === 'main') mainAction();
+    else if (act === 'tempo') openTempo();
+    else if (act === 'metro') {
+      settings.metronome = !settings.metronome;
+      app.saveSettings();
+      els.metro.setAttribute('aria-pressed', settings.metronome ? 'true' : 'false');
+      audio.ensure();
+      syncFree();
+      if (!settings.metronome) els.beats.classList.remove('live');
+    }
+  });
+
+  function mainAction() {
+    if (song.prefs.mode === 'step') {
+      audio.ensure();
+      go(S.idx + 1, { sound: true });
+    } else if (S.playing) stop();
+    else play();
+  }
+
+  root.querySelector('.p-head').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.act === 'back') app.back();
+    if (b.dataset.act === 'settings') openSettings();
+  });
+
+  root.querySelector('.chord-row').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.act === 'edit') openEditor('rh');
+    if (b.dataset.act === 'next-card') {
+      audio.ensure();
+      go(S.idx + 1, { sound: true });
+    }
+  });
+
+  const onKey = (e) => {
+    if (anySheetOpen() || e.target.closest('input, textarea, select')) return;
+    const k = e.key;
+    if (k === ' ' || k === 'Enter') {
+      e.preventDefault();
+      mainAction();
+    } else if (k === 'ArrowRight' || k === 'PageDown' || k === 'ArrowDown') {
+      e.preventDefault();
+      go(S.idx + 1, { sound: true });
+    } else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'ArrowUp') {
+      e.preventDefault();
+      go(S.idx - 1, { sound: true });
+    } else if (k === 'e' || k === 'E') openEditor('rh');
+    else if (k === 'm' || k === 'M') els.metro.click();
+    else if (k === 'Home') go(0);
+  };
+  document.addEventListener('keydown', onKey);
+
+  // ------------------------------------------------------------ edits
+
+  function snapshot(i) {
+    const ev = S.events[i];
+    return JSON.stringify({ inst: song.edits.inst[i], byName: song.edits.byName[ev.orig], dur: song.edits.dur[i] });
+  }
+  function restore(i, snap) {
+    const ev = S.events[i];
+    const o = JSON.parse(snap);
+    if (o.inst) song.edits.inst[i] = o.inst;
+    else delete song.edits.inst[i];
+    if (o.byName) song.edits.byName[ev.orig] = o.byName;
+    else delete song.edits.byName[ev.orig];
+    if (o.dur != null) song.edits.dur[i] = o.dur;
+    else delete song.edits.dur[i];
+    afterEdit(true);
+  }
+
+  function prune(obj) {
+    for (const k of Object.keys(obj)) if (obj[k] === undefined) delete obj[k];
+    return Object.keys(obj).length ? obj : null;
+  }
+
+  function applyPin(i, scope, patch) {
+    const ev = S.events[i];
+    if (scope === 'all') {
+      const bn = prune({ ...(song.edits.byName[ev.orig] || {}), ...patch });
+      if (bn) song.edits.byName[ev.orig] = bn;
+      else delete song.edits.byName[ev.orig];
+      S.events.forEach((e, k) => {
+        if (e.orig !== ev.orig || !song.edits.inst[k]) return;
+        const inst = { ...song.edits.inst[k] };
+        for (const key of Object.keys(patch)) delete inst[key];
+        if ('rh' in patch) delete inst.rhShape;
+        if ('lhStyle' in patch) delete inst.lh;
+        const p = prune(inst);
+        if (p) song.edits.inst[k] = p;
+        else delete song.edits.inst[k];
+      });
+    } else {
+      const inst = prune({ ...(song.edits.inst[i] || {}), ...patch });
+      if (inst) song.edits.inst[i] = inst;
+      else delete song.edits.inst[i];
+    }
+    afterEdit(false);
+  }
+
+  function afterEdit(rebuildLyrics) {
+    app.saveSoon();
+    resolve();
+    renderStage({ scroll: false });
+    if (S.lyr) {
+      if (rebuildLyrics) buildLyrics();
+      else S.lyr.segs.forEach((seg, k) => seg.classList.toggle('edited', hasEdit(k)));
+    }
+  }
+
+  // drag sideways on a keyboard to walk the chord through its inversions
+  function bindGestures(el, hand) {
+    let x0 = 0;
+    let y0 = 0;
+    let t0 = 0;
+    let steps = 0;
+    let moved = false;
+    let active = false;
+    let snap = null;
+    const STEP = 34;
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      active = true;
+      moved = false;
+      steps = 0;
+      x0 = e.clientX;
+      y0 = e.clientY;
+      t0 = performance.now();
+      snap = snapshot(S.idx);
+      el.setPointerCapture(e.pointerId);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!active) return;
+      const dx = e.clientX - x0;
+      if (Math.abs(dx) > 10 || Math.abs(e.clientY - y0) > 10) moved = true;
+      const want = Math.trunc(dx / STEP);
+      while (steps < want && nudge(hand, +1)) steps++;
+      while (steps > want && nudge(hand, -1)) steps--;
+      if (want !== steps) x0 += (want - steps) * STEP; // hit the end of the ladder
+    });
+    const end = () => {
+      if (!active) return;
+      active = false;
+      if (!moved && performance.now() - t0 < 600) {
+        openEditor(hand);
+      } else if (steps) {
+        const sol = S.solution[S.idx];
+        const i = S.idx;
+        const label = hand === 'rh' ? `${shapeLabel(sol.shape)} · ${noteLabel(sol.rh[0])}` : `Bass ${noteLabel(sol.lh[0] ?? 0)}`;
+        const s = snap;
+        toast(label, { action: 'Undo', onAction: () => restore(i, s) });
+        if (settings.playChords) playEvent(S.idx);
+        markHint('drag');
+      }
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', () => (active = false));
+  }
+
+  function nudge(hand, dir) {
+    const i = S.idx;
+    const ev = S.events[i];
+    const sol = S.solution[i];
+    if (!ev.chord || !sol) return false;
+    if (hand === 'rh') {
+      const pin = pinFor(i);
+      const ladder = rhLadder(ev.chord, song.prefs.voicing, sol, pin && pin.lhStyle);
+      const key = sol.rh.join(',');
+      let k = ladder.findIndex((x) => x.notes.join(',') === key);
+      if (k < 0) {
+        const mean = sol.rh.reduce((a, b) => a + b, 0) / sol.rh.length;
+        k = 0;
+        let best = Infinity;
+        ladder.forEach((x, j) => {
+          const m = x.notes.reduce((a, b) => a + b, 0) / x.notes.length;
+          if (Math.abs(m - mean) < best) (best = Math.abs(m - mean)), (k = j);
+        });
+      }
+      const target = ladder[k + dir];
+      if (!target) return false;
+      applyPin(i, 'one', { rh: target.notes, rhShape: target.shape });
+      return true;
+    }
+    if (!sol.lh.length) return false;
+    const lh = sol.lh.map((m) => m + 12 * dir);
+    if (lh[0] < 24 || lh[lh.length - 1] > 64) return false;
+    applyPin(i, 'one', { lh, lhStyle: sol.lhStyle });
+    return true;
+  }
+
+  bindGestures(els.rh, 'rh');
+  bindGestures(els.lh, 'lh');
+
+  // ------------------------------------------------------------ editor sheet
+
+  function openEditor(focus = 'rh') {
+    const i = S.idx;
+    const ev = S.events[i];
+    if (!ev || !ev.chord) {
+      toast('Nothing to voice here');
+      return;
+    }
+    markHint('tap');
+    const same = S.events.filter((e) => e.orig === ev.orig).length;
+    let scope = 'one';
+    let alts = null;
+    const sh = openSheet({ title: 'Voicing', className: 'editor' });
+    const sectionName = (() => {
+      const b = S.parsed.blocks[ev.section];
+      return b && b.type === 'section' ? b.name : '';
+    })();
+
+    const computeAlts = () => {
+      const pin = pinFor(i);
+      alts = rhAlternatives(ev.chord, song.prefs.voicing, S.solution, i, pin && pin.lhStyle);
+    };
+
+    const render = () => {
+      const sol = S.solution[i];
+      if (!alts) computeAlts();
+      const list = alts.list.slice(0, 8);
+      let lo = Math.min(...sol.rh, ...list.flatMap((c) => c.notes));
+      let hi = Math.max(...sol.rh, ...list.flatMap((c) => c.notes));
+      const n = clamp(whiteIndex(hi) - whiteIndex(lo) + 3, 9, 18);
+      const w0 = windowFor(lo, hi, n);
+      const prevIdx = prevChordIndex(i);
+      const prev = prevIdx != null ? S.solution[prevIdx] : null;
+      const cards = list
+        .map((c, k) => {
+          const sel = c.shape.sig === (sol.shape && sol.shape.sig) ? ' sel' : '';
+          const held = prev ? c.notes.filter((m) => prev.rh.includes(m)).length : 0;
+          const moveTxt = !prev ? '' : held ? `keeps ${held}` : `moves ${Math.round(movement(prev.rh, c.notes))}`;
+          return `<button class="vcard${sel}" data-k="${k}">
+            <svg viewBox="0 0 150 46" preserveAspectRatio="none">${miniSVG({ width: 150, height: 46, w0, n, rh: c.notes })}</svg>
+            <span class="vl">${esc(shapeShort(c.shape))}${k === 0 ? '<span class="best">best</span>' : ''}</span>
+            <span class="vm">${esc(c.notes.map((m) => pretty(noteName(m, ev.chord.flat))).join(' '))}${moveTxt ? ` · ${moveTxt}` : ''}</span>
+          </button>`;
+        })
+        .join('');
+      const lhOpts = lhAlternatives(ev.chord, song.prefs.voicing, S.solution, i);
+      const curStyle = sol.lhStyle;
+      const lhChips = lhOpts
+        .map((o) => `<button class="chip${o.style.id === curStyle ? ' on' : ''}" data-lh="${o.style.id}">${esc(o.style.label)}</button>`)
+        .join('');
+      const d = durOf(i);
+      const durChips = [1, 2, 3, 4, 6, 8].map((b) => `<button class="chip${b === d ? ' on' : ''}" data-dur="${b}">${b}</button>`).join('');
+      const rhLabel = noteLabel(sol.rh[0], ev.chord.flat).replace('#', '♯').replace(/([A-G])b/, '$1♭');
+      const lhLabel = sol.lh.length ? noteLabel(sol.lh[0], ev.chord.flat).replace('#', '♯').replace(/([A-G])b/, '$1♭') : '—';
+      sh.body.innerHTML = `
+        <div class="ed-head">
+          <div class="ed-chord">${chordHTML(ev.name)}</div>
+          <div class="ed-ctx">${esc(sectionName)}${sectionName ? ' · ' : ''}chord ${i + 1} of ${S.events.length}</div>
+        </div>
+        ${
+          same > 1
+            ? `<div class="scope" role="tablist"><button data-scope="one" class="${scope === 'one' ? 'on' : ''}">Just this one</button><button data-scope="all" class="${scope === 'all' ? 'on' : ''}">Every ${esc(prettyChord(ev.name))} <i>${same}</i></button></div>`
+            : ''
+        }
+        <section class="ed-sec${focus === 'rh' ? ' focus' : ''}">
+          <div class="ed-row"><h3><span class="hand-dot rh"></span>Right hand</h3>
+            <div class="stepper" data-hand="rh"><button data-oct="-1" aria-label="Octave down">${icon('minus')}</button><span>${rhLabel}</span><button data-oct="1" aria-label="Octave up">${icon('plus')}</button></div>
+          </div>
+          <div class="cards">${cards}</div>
+        </section>
+        <section class="ed-sec${focus === 'lh' ? ' focus' : ''}">
+          <div class="ed-row"><h3><span class="hand-dot lh"></span>Left hand</h3>
+            <div class="stepper" data-hand="lh"><button data-oct="-1" aria-label="Octave down" ${sol.lh.length ? '' : 'disabled'}>${icon('minus')}</button><span>${lhLabel}</span><button data-oct="1" aria-label="Octave up" ${sol.lh.length ? '' : 'disabled'}>${icon('plus')}</button></div>
+          </div>
+          <div class="chips">${lhChips}</div>
+        </section>
+        <section class="ed-sec">
+          <div class="ed-row"><h3>Beats on this chord</h3><span class="ed-hint">used in Auto mode</span></div>
+          <div class="chips">${durChips}</div>
+        </section>
+        <div class="ed-foot">
+          <button class="btn ghost" data-reset ${hasEdit(i) ? '' : 'disabled'}>${icon('reset')}Reset to suggested</button>
+          <button class="btn primary" data-done>Done</button>
+        </div>`;
+      if (focus === 'lh') {
+        focus = null;
+        requestAnimationFrame(() => sh.body.querySelector('.ed-sec.focus')?.scrollIntoView({ block: 'nearest' }));
+      }
+    };
+    render();
+
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const sol = S.solution[i];
+      if (b.dataset.scope) {
+        scope = b.dataset.scope;
+      } else if (b.dataset.k != null) {
+        const c = alts.list[+b.dataset.k];
+        applyPin(i, scope, { rh: c.notes, rhShape: c.shape });
+        if (settings.playChords) playEvent(i);
+      } else if (b.dataset.oct) {
+        const d = +b.dataset.oct;
+        const hand = b.closest('.stepper').dataset.hand;
+        if (hand === 'rh') {
+          const rh = sol.rh.map((m) => m + 12 * d);
+          if (rh[0] < 36 || rh[rh.length - 1] > 100) return;
+          applyPin(i, scope, { rh, rhShape: sol.shape });
+        } else {
+          const lh = sol.lh.map((m) => m + 12 * d);
+          if (lh[0] < 21 || lh[lh.length - 1] > 64) return;
+          applyPin(i, scope, { lh, lhStyle: sol.lhStyle });
+        }
+        if (settings.playChords) playEvent(i);
+      } else if (b.dataset.lh) {
+        applyPin(i, scope, { lhStyle: b.dataset.lh, lh: undefined });
+        computeAlts();
+        if (settings.playChords) playEvent(i);
+      } else if (b.dataset.dur) {
+        const beats = +b.dataset.dur;
+        const targets = scope === 'all' ? S.events.filter((x) => x.orig === ev.orig).map((x) => x.i) : [i];
+        for (const k of targets) {
+          if (beats === song.prefs.beatsPerChord) delete song.edits.dur[k];
+          else song.edits.dur[k] = beats;
+        }
+        timing();
+        buildLane();
+        afterEdit(false);
+      } else if (b.hasAttribute('data-reset')) {
+        if (scope === 'all') {
+          delete song.edits.byName[ev.orig];
+          S.events.forEach((x) => {
+            if (x.orig === ev.orig) {
+              delete song.edits.inst[x.i];
+              delete song.edits.dur[x.i];
+            }
+          });
+        } else {
+          delete song.edits.inst[i];
+          delete song.edits.dur[i];
+        }
+        timing();
+        buildLane();
+        afterEdit(false);
+        computeAlts();
+      } else if (b.hasAttribute('data-done')) {
+        sh.close();
+        return;
+      }
+      render();
+    });
+  }
+
+  // ------------------------------------------------------------ tempo sheet
+
+  function openTempo() {
+    const sh = openSheet({ title: 'Tempo & timing', className: 'tempo' });
+    const p = song.prefs;
+    const render = () => {
+      sh.body.innerHTML = `
+        <div class="bpm-big">
+          <button class="round" data-d="-1" aria-label="Slower">${icon('minus')}</button>
+          <div class="bpm-val"><b>${p.bpm}</b><span>beats per minute</span></div>
+          <button class="round" data-d="1" aria-label="Faster">${icon('plus')}</button>
+        </div>
+        <input class="range" type="range" min="40" max="220" step="1" value="${p.bpm}" aria-label="Tempo">
+        <button class="btn ghost wide tap" data-tap>${icon('tap')}Tap tempo</button>
+        <div class="set-group">
+          <div class="set-row"><div><b>Beats per chord</b><small>Default length of each chord in Auto mode</small></div></div>
+          <div class="chips">${[1, 2, 3, 4, 6, 8].map((b) => `<button class="chip${b === p.beatsPerChord ? ' on' : ''}" data-bpc="${b}">${b}</button>`).join('')}</div>
+          <div class="set-row"><div><b>Beats per bar</b><small>Accents the metronome</small></div></div>
+          <div class="chips">${[2, 3, 4, 6].map((b) => `<button class="chip${b === p.beatsPerBar ? ' on' : ''}" data-bpb="${b}">${b}</button>`).join('')}</div>
+          <label class="set-row toggle"><div><b>Count-in</b><small>One bar of clicks before Auto starts</small></div><input type="checkbox" data-set="countIn" ${settings.countIn ? 'checked' : ''}><i></i></label>
+          <label class="set-row toggle"><div><b>Play chords</b><small>Hear each chord as it comes up</small></div><input type="checkbox" data-set="playChords" ${settings.playChords ? 'checked' : ''}><i></i></label>
+          <div class="set-row"><div><b>Metronome volume</b></div><input class="range small" type="range" min="0" max="1" step="0.05" value="${settings.metroVol}" data-vol></div>
+        </div>`;
+      sh.body.querySelectorAll('[data-d]').forEach((b) => holdRepeat(b, () => upd(setBpm(p.bpm + +b.dataset.d))));
+    };
+    const upd = (bpm) => {
+      sh.body.querySelector('.bpm-val b').textContent = bpm;
+      sh.body.querySelector('.range').value = bpm;
+    };
+    render();
+    sh.body.addEventListener('input', (e) => {
+      if (e.target.matches('.range:not([data-vol])')) upd(setBpm(+e.target.value));
+      if (e.target.matches('[data-vol]')) {
+        settings.metroVol = +e.target.value;
+        app.saveSettings();
+      }
+    });
+    sh.body.addEventListener('change', (e) => {
+      const k = e.target.dataset.set;
+      if (k) {
+        settings[k] = e.target.checked;
+        app.saveSettings();
+      }
+    });
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      if (b.hasAttribute('data-tap')) {
+        audio.ensure();
+        const now = performance.now();
+        S.taps = S.taps.filter((t) => now - t < 2500);
+        S.taps.push(now);
+        if (S.taps.length >= 2) {
+          const iv = (S.taps[S.taps.length - 1] - S.taps[0]) / (S.taps.length - 1);
+          upd(setBpm(60000 / iv));
+        }
+        audio.click(audio.now + 0.005, S.taps.length === 1, settings.metroVol || 0.5);
+        b.classList.remove('pulse');
+        void b.offsetWidth;
+        b.classList.add('pulse');
+      } else if (b.dataset.bpc) {
+        p.beatsPerChord = +b.dataset.bpc;
+        timing();
+        buildLane();
+        app.saveSoon();
+        render();
+      } else if (b.dataset.bpb) {
+        p.beatsPerBar = +b.dataset.bpb;
+        renderHeader();
+        buildLane();
+        app.saveSoon();
+        render();
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ settings sheet
+
+  function openSettings() {
+    const sh = openSheet({ title: 'Song settings', className: 'settings' });
+    const render = () => {
+      const p = song.prefs;
+      const v = p.voicing;
+      const t = p.transpose || 0;
+      const regLabel = (base, shift) => noteLabel(base + 12 * shift);
+      sh.body.innerHTML = `
+        <div class="set-group">
+          <h3>Key</h3>
+          <div class="set-row"><div><b>Transpose</b><small>${t === 0 ? 'As written on the tab' : `${t > 0 ? '+' : ''}${t} semitones`}</small></div>
+            <div class="stepper"><button data-tr="-1" aria-label="Down a semitone">${icon('minus')}</button><span>${t > 0 ? '+' : ''}${t}</span><button data-tr="1" aria-label="Up a semitone">${icon('plus')}</button></div></div>
+          ${
+            song.capo
+              ? `<div class="capo-note">${icon('keys')}<span>The tab uses <b>capo ${song.capo}</b>. Guitar shapes then sound ${song.capo} semitone${song.capo > 1 ? 's' : ''} higher.</span>
+                 <div class="seg-mini"><button data-capo="on" class="${t === song.capo ? 'on' : ''}">Sounding pitch</button><button data-capo="off" class="${t === 0 ? 'on' : ''}">As written</button></div></div>`
+              : ''
+          }
+        </div>
+        <div class="set-group">
+          <h3>Voicing</h3>
+          <div class="set-row"><div><b>Chord detail</b><small>${v.detail === 'simple' ? 'Plain triads, easiest to play' : 'Sevenths and colour notes as written'}</small></div>
+            <div class="seg-mini"><button data-detail="full" class="${v.detail === 'full' ? 'on' : ''}">As written</button><button data-detail="simple" class="${v.detail === 'simple' ? 'on' : ''}">Simple</button></div></div>
+          <div class="set-row col"><div><b>Left hand</b><small>Pattern for the bass</small></div>
+            <div class="chips">${LH_STYLES.map((s) => `<button class="chip${v.lhStyle === s.id ? ' on' : ''}" data-lhs="${s.id}">${s.label}</button>`).join('')}</div></div>
+          <div class="set-row"><div><b>Right hand register</b><small>Centred around ${regLabel(65, v.rhShift)}</small></div>
+            <div class="stepper"><button data-rs="-1" aria-label="Lower">${icon('minus')}</button><span>${v.rhShift > 0 ? '+' : ''}${v.rhShift} oct</span><button data-rs="1" aria-label="Higher">${icon('plus')}</button></div></div>
+          <div class="set-row"><div><b>Left hand register</b><small>Bass around ${regLabel(41, v.lhShift)}</small></div>
+            <div class="stepper"><button data-ls="-1" aria-label="Lower">${icon('minus')}</button><span>${v.lhShift > 0 ? '+' : ''}${v.lhShift} oct</span><button data-ls="1" aria-label="Higher">${icon('plus')}</button></div></div>
+          <div class="set-row col"><div><b>Hand movement</b><small>How hard to work at keeping your hands still</small></div>
+            <div class="slider-labels"><span>Stay centred</span><input class="range" type="range" min="0" max="1" step="0.05" value="${v.smooth}" data-smooth aria-label="Hand movement"><span>Move least</span></div></div>
+        </div>
+        <div class="set-group">
+          <h3>Display</h3>
+          ${toggle('fingers', 'Finger numbers', '1 = thumb … 5 = little finger')}
+          ${toggle('noteNames', 'Note names on keys', '')}
+          ${toggle('ghosts', 'Show the next chord', 'Rings mark where your fingers go next')}
+          <div class="set-row"><div><b>Theme</b></div>
+            <div class="seg-mini">${['auto', 'dark', 'light'].map((th) => `<button data-theme="${th}" class="${settings.theme === th ? 'on' : ''}">${th[0].toUpperCase() + th.slice(1)}</button>`).join('')}</div></div>
+        </div>
+        <div class="set-group">
+          <h3>Sound</h3>
+          ${toggle('playChords', 'Play chords', 'Hear each chord as you move to it')}
+          ${toggle('countIn', 'Count-in', 'One bar of clicks before Auto starts')}
+        </div>
+        <div class="set-group">
+          <button class="btn ghost wide" data-reset-all ${Object.keys(song.edits.inst).length || Object.keys(song.edits.byName).length || Object.keys(song.edits.dur).length ? '' : 'disabled'}>${icon('reset')}Reset all my voicing edits</button>
+          ${song.url ? `<a class="btn ghost wide" href="${esc(song.url)}" target="_blank" rel="noopener">${icon('link')}Open the original tab</a>` : ''}
+        </div>`;
+    };
+    const toggle = (key, label, hint) =>
+      `<label class="set-row toggle"><div><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</div><input type="checkbox" data-set="${key}" ${settings[key] ? 'checked' : ''}><i></i></label>`;
+    render();
+
+    const revoice = () => {
+      app.saveSoon();
+      resolve();
+      renderStage({ scroll: false });
+    };
+
+    sh.body.addEventListener('change', (e) => {
+      const k = e.target.dataset.set;
+      if (!k) return;
+      settings[k] = e.target.checked;
+      app.saveSettings();
+      drawHands(false);
+    });
+    sh.body.addEventListener('input', (e) => {
+      if (e.target.matches('[data-smooth]')) {
+        song.prefs.voicing.smooth = +e.target.value;
+        revoice();
+      }
+    });
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      const v = song.prefs.voicing;
+      if (b.dataset.tr) setTranspose((song.prefs.transpose || 0) + +b.dataset.tr);
+      else if (b.dataset.capo) setTranspose(b.dataset.capo === 'on' ? song.capo : 0);
+      else if (b.dataset.detail) {
+        v.detail = b.dataset.detail;
+        revoice();
+      } else if (b.dataset.lhs) {
+        v.lhStyle = b.dataset.lhs;
+        revoice();
+      } else if (b.dataset.rs) {
+        v.rhShift = clamp(v.rhShift + +b.dataset.rs, -2, 2);
+        shiftPins('rh', 12 * +b.dataset.rs);
+        revoice();
+      } else if (b.dataset.ls) {
+        v.lhShift = clamp(v.lhShift + +b.dataset.ls, -1, 2);
+        shiftPins('lh', 12 * +b.dataset.ls);
+        revoice();
+      } else if (b.dataset.theme) {
+        settings.theme = b.dataset.theme;
+        app.saveSettings();
+        app.applyTheme();
+      } else if (b.hasAttribute('data-reset-all')) {
+        song.edits = { inst: {}, byName: {}, dur: {} };
+        timing();
+        buildLane();
+        afterEdit(true);
+        toast('Voicing edits cleared');
+      } else return;
+      render();
+    });
+  }
+
+  function shiftPins(hand, semis) {
+    const all = [...Object.values(song.edits.inst), ...Object.values(song.edits.byName)];
+    for (const p of all) if (p[hand]) p[hand] = p[hand].map((m) => m + semis);
+  }
+
+  function setTranspose(t) {
+    t = clamp(t, -11, 11);
+    let d = t - (song.prefs.transpose || 0);
+    if (!d) return;
+    song.prefs.transpose = t;
+    // keep edited shapes, moved to the nearest octave of the new key
+    d = ((d % 12) + 18) % 12 - 6;
+    shiftPins('rh', d);
+    shiftPins('lh', d);
+    app.saveSoon();
+    compute();
+    renderHeader();
+    buildLyrics();
+    buildLane();
+    renderStage({ scroll: false });
+  }
+
+  // ------------------------------------------------------------ hints
+
+  function markHint(k) {
+    if (!settings.hints[k]) {
+      settings.hints[k] = true;
+      app.saveSettings();
+    }
+    root.querySelector('.coach')?.remove();
+  }
+
+  function maybeHint() {
+    if (settings.hints.tap && settings.hints.drag) return;
+    const c = document.createElement('div');
+    c.className = 'coach';
+    c.innerHTML = `${icon('swipe')}<span><b>Tap</b> a keyboard to change the voicing.<br><b>Drag sideways</b> to slide the chord up or down.</span><button aria-label="Dismiss">${icon('close')}</button>`;
+    els.rh.appendChild(c);
+    c.querySelector('button').addEventListener('click', (e) => {
+      e.stopPropagation();
+      settings.hints.tap = settings.hints.drag = true;
+      app.saveSettings();
+      c.remove();
+    });
+    c.addEventListener('pointerdown', (e) => e.stopPropagation());
+  }
+
+  // ------------------------------------------------------------ boot
+
+  compute();
+  S.idx = clamp(song.pos || 0, 0, Math.max(0, S.events.length - 1));
+  renderHeader();
+  buildLyrics();
+  requestAnimationFrame(() => {
+    computeWindows();
+    buildLane();
+    renderStage({ animate: false, scroll: false });
+    maybeHint();
+  });
+  syncFree();
+
+  const ro = new ResizeObserver(() => {
+    computeWindows();
+    S.view.rh = S.view.lh = null;
+    drawHands(false);
+    buildLane();
+    scrollToCurrent(false);
+  });
+  ro.observe(els.rh);
+
+  if (!S.events.length) {
+    els.nowName.innerHTML = '<span class="empty-note">No chords found</span>';
+  }
+
+  return {
+    destroy() {
+      stop();
+      stopFree();
+      ro.disconnect();
+      document.removeEventListener('keydown', onKey);
+      cancelAnimationFrame(tweenRaf);
+    },
+  };
+}

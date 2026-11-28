@@ -1,0 +1,72 @@
+// Extracts the chord sheet from an Ultimate Guitar tab page.
+// Shared by the browser (when a generic proxy hands back raw HTML) and the
+// small Node proxy in /lib (which returns the extracted JSON).
+
+const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#039': "'" };
+
+export function decodeEntities(s) {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#039);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    const v = NAMED[e.toLowerCase()];
+    return v === undefined ? m : v;
+  });
+}
+
+export function isUGUrl(u) {
+  try {
+    const x = new URL(u);
+    return /^https?:$/.test(x.protocol) && /(^|\.)ultimate-guitar\.com$/i.test(x.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Pull the song out of the page's store data object (store.page.data). */
+export function fromStoreData(d, url) {
+  if (!d) throw new Error('Could not read the tab data on that page.');
+  const tab = d.tab || {};
+  const view = d.tab_view || {};
+  const meta = view.meta || {};
+  const content = view.wiki_tab && view.wiki_tab.content;
+  if (!content) {
+    const kind = tab.type_name || tab.type || 'This';
+    throw new Error(`${kind} tabs carry no chord text. Open a "Chords" version of the song instead.`);
+  }
+  return {
+    title: tab.song_name || '',
+    artist: tab.artist_name || '',
+    capo: Number(meta.capo) || 0,
+    key: meta.tonality || tab.tonality_name || '',
+    type: tab.type || '',
+    url: tab.tab_url || url || '',
+    content,
+  };
+}
+
+export function extractUG(html, url) {
+  let data = null;
+  const m =
+    /class="js-store"[^>]*?data-content="([^"]*)"/.exec(html) || /data-content="([^"]*)"[^>]*?class="js-store"/.exec(html);
+  if (m) {
+    try {
+      data = JSON.parse(decodeEntities(m[1])).store.page.data;
+    } catch {
+      data = null;
+    }
+  }
+  if (!data) {
+    const s = /window\.UGAPP\.store\.page\s*=\s*(\{[\s\S]*?\});\s*(?:window|<\/script>)/.exec(html);
+    if (s) {
+      try {
+        data = JSON.parse(s[1]).data;
+      } catch {
+        data = null;
+      }
+    }
+  }
+  if (!data) throw new Error('That page did not look like an Ultimate Guitar tab.');
+  return fromStoreData(data, url);
+}

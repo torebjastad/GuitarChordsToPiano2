@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b221c"/><stop offset="1" stop-color="#110d0b"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.55" r="0.5"><stop offset="0" stop-color="#ff7c4f" stop-opacity=".2"/><stop offset="1" stop-color="#ff7c4f" stop-opacity="0"/></radialGradient>
+    <linearGradient id="str" gradientUnits="userSpaceOnUse" x1="36" y1="0" x2="400" y2="0">
+      <stop offset="0" stop-color="#d6ad76" stop-opacity="0"/><stop offset=".25" stop-color="#d6ad76"/><stop offset=".8" stop-color="#f1e5d1"/>
+    </linearGradient>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e3d9c6"/><stop offset=".12" stop-color="#f7f1e6"/><stop offset="1" stop-color="#eee6d6"/></linearGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="114"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#glow)"/>
+    <g transform="translate(-18 -26) scale(1)">
+      <rect x="196" y="300" width="400" height="300" rx="16" fill="url(#ivory)"/>
+      <rect x="258.5" y="300" width="3" height="260" fill="#cbbfa9"/><rect x="322.5" y="300" width="3" height="260" fill="#cbbfa9"/><rect x="386.5" y="300" width="3" height="260" fill="#cbbfa9"/><rect x="450.5" y="300" width="3" height="260" fill="#cbbfa9"/><rect x="514.5" y="300" width="3" height="260" fill="#cbbfa9"/>
+      <rect x="196" y="296" width="400" height="12" rx="4" fill="#6e1d1f"/>
+      <rect x="241" y="296" width="38" height="112" rx="7" fill="#15100d"/><rect x="249" y="312" width="22" height="84" rx="5" fill="#fff" opacity=".07"/><rect x="305" y="296" width="38" height="112" rx="7" fill="#15100d"/><rect x="313" y="312" width="22" height="84" rx="5" fill="#fff" opacity=".07"/><rect x="433" y="296" width="38" height="112" rx="7" fill="#15100d"/><rect x="441" y="312" width="22" height="84" rx="5" fill="#fff" opacity=".07"/><rect x="497" y="296" width="38" height="112" rx="7" fill="#15100d"/><rect x="505" y="312" width="22" height="84" rx="5" fill="#fff" opacity=".07"/>
+      <g fill="none" stroke="url(#str)" stroke-linecap="round"><path d="M40 216H176A84 84 0 0 1 260 304" stroke-width="15"/><path d="M40 152H176A148 148 0 0 1 324 304" stroke-width="12"/><path d="M40 88H176A212 212 0 0 1 388 304" stroke-width="9.5"/></g>
+      <circle cx="356" cy="462" r="18" fill="#ff7c4f"/>
+      <circle cx="420" cy="462" r="18" fill="#ff7c4f" opacity=".55"/>
+    </g>
+  </g>
+</svg>

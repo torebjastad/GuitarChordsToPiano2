@@ -1,0 +1,14 @@
+{
+  "name": "legato-piano-chords",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Guitar chord sheets re-voiced for piano, with smooth voice leading, lyrics and practice modes.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/engine.test.mjs && node test/parser.test.mjs && node test/lyrics.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
