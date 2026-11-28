@@ -1,37 +1,66 @@
 // Bootstrap, routing and app-wide state.
-import { loadSettings, saveSettings, loadSongs, saveSongs, newSong } from './store.js';
+import { loadSettings, saveSettings, loadSongs, storeSongs, storeMeta, newSong, SONGS } from './store.js';
 import { mountLibrary, openImport } from './library.js';
 import { mountPlayer } from './player.js';
 import { readHashImport, findUrl } from './importer.js';
 import { isUGUrl } from './ug-extract.js';
 import { DEMO_SONG } from './demo.js';
-import { toast } from './ui.js';
+import { toast, anySheetOpen } from './ui.js';
 
 const view = document.getElementById('app');
 let current = null;
 let saveTimer = 0;
+let warned = false;
+let staleView = false;
+const dirty = new Set(); // songs whose settings or voicing edits changed here
+const moved = new Set(); // songs whose position or last-opened time changed
+const removed = new Set();
 
 const app = {
   settings: loadSettings(),
   songs: loadSongs(),
 
   saveSettings() {
-    saveSettings(app.settings);
+    if (!saveSettings(app.settings)) warnSave();
+  },
+  /** A song's settings or voicing edits changed. */
+  touch(song) {
+    song.rev = Math.max(Date.now(), (song.rev || 0) + 1);
+    dirty.add(song.id);
+    app.saveSoon();
+  },
+  /** Where you are in a song changed. */
+  moved(song) {
+    moved.add(song.id);
+    app.saveSoon();
   },
   saveSoon() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => saveSongs(app.songs), 300);
+    saveTimer = setTimeout(app.saveNow, 300);
   },
   saveNow() {
     clearTimeout(saveTimer);
-    saveSongs(app.songs);
+    if (!dirty.size && !moved.size && !removed.size) return;
+    const gone = [...removed];
+    let ok = true;
+    if (dirty.size || gone.length) ok = storeSongs(app.songs.filter((s) => dirty.has(s.id)), gone) && ok;
+    if (moved.size || gone.length) ok = storeMeta(app.songs.filter((s) => moved.has(s.id)), gone) && ok;
+    if (!ok) return warnSave(); // keep everything marked so the next save retries
+    dirty.clear();
+    moved.clear();
+    removed.clear();
   },
   addSong(song) {
     app.songs.push(song);
+    dirty.add(song.id);
+    moved.add(song.id);
     app.saveNow();
   },
   removeSong(id) {
     app.songs = app.songs.filter((s) => s.id !== id);
+    dirty.delete(id);
+    moved.delete(id);
+    removed.add(id);
     app.saveNow();
   },
   addDemo() {
@@ -57,6 +86,51 @@ const app = {
   },
 };
 
+function warnSave() {
+  if (warned) return;
+  warned = true;
+  toast("Couldn't save your changes: this browser's storage is full or turned off");
+}
+
+/**
+ * Pick up songs another tab saved. Songs with unsaved changes here keep
+ * them; otherwise the newer revision wins. Returns true if anything changed.
+ */
+function syncFromStorage() {
+  const mine = new Map(app.songs.map((s) => [s.id, s]));
+  const next = [];
+  let changed = false;
+  for (const s of loadSongs()) {
+    const m = mine.get(s.id);
+    mine.delete(s.id);
+    if (m && (dirty.has(s.id) || (m.rev || 0) >= (s.rev || 0))) {
+      next.push(m);
+    } else {
+      if (m) {
+        s.pos = m.pos;
+        s.opened = Math.max(m.opened || 0, s.opened || 0);
+      }
+      next.push(s);
+      changed = true;
+    }
+  }
+  for (const m of mine.values()) {
+    if (dirty.has(m.id)) next.push(m); // added here, not written yet
+    else changed = true; // deleted in another tab
+  }
+  if (changed) app.songs = next;
+  return changed;
+}
+
+function refreshFromStorage() {
+  if (syncFromStorage()) staleView = true;
+  // re-open the screen on the fresh data, but not in the middle of playing or editing
+  if (staleView && !anySheetOpen() && !(current && current.busy && current.busy())) {
+    staleView = false;
+    route();
+  }
+}
+
 function route() {
   const h = location.hash;
   if (current) current.destroy();
@@ -71,7 +145,7 @@ function route() {
     const song = app.songs.find((s) => s.id === id);
     if (song) {
       song.opened = Date.now();
-      app.saveSoon();
+      app.moved(song);
       document.body.dataset.view = 'player';
       current = mountPlayer(host, song, app);
       return;
@@ -110,7 +184,22 @@ function boot() {
 
   window.addEventListener('hashchange', route);
   window.addEventListener('pagehide', () => app.saveNow());
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && app.saveNow());
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') app.saveNow();
+    else refreshFromStorage();
+  });
+  // another tab saved
+  window.addEventListener('storage', (e) => {
+    if (e.key === SONGS || e.key === null) refreshFromStorage();
+  });
+  // ask the browser not to clear saved songs and edits when space runs low
+  // (Firefox would show a prompt for this, so it is skipped there)
+  if (navigator.storage && navigator.storage.persist && !/Firefox\//.test(navigator.userAgent)) {
+    navigator.storage
+      .persisted()
+      .then((p) => p || navigator.storage.persist())
+      .catch(() => {});
+  }
   route();
 
   if ('serviceWorker' in navigator && window.isSecureContext) {

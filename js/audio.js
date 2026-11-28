@@ -1,45 +1,52 @@
-// Web Audio: a soft felt-piano synth for chords, a woodblock-ish metronome,
-// and a lookahead clock that keeps clicks sample-accurate.
+// Web Audio: the piano (notes rendered from the physical model in piano.js),
+// a woodblock-ish metronome, and a lookahead clock that keeps clicks
+// sample-accurate.
+import { renderNote, renderRate, frequency, dampTau, NO_DAMPER_FROM } from './piano.js';
+
+const MAX_NOTES = 64; // rendered notes kept in memory, roughly 0.4-0.8 MB each
+
+// seeded noise, so the room sounds the same on every load
+function noise(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), a | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return (((t ^ (t >>> 14)) >>> 0) / 4294967296) * 2 - 1;
+  };
+}
 
 class AudioEngine {
   constructor() {
     this.ctx = null;
+    this.gen = 0; // goes up whenever the audio context is replaced
+    this.rate = 48000; // render rate until a context tells us the real one
+    this.notes = new Map(); // midi -> AudioBuffer, least recently used first
+    this.queue = [];
+    this.busy = null;
+    this.worker = undefined;
+    this.voices = new Map(); // midi -> the voice sounding on that key
+    this.hiddenAt = 0;
+    this.stale = false;
+    if (typeof document !== 'undefined') this.watch();
   }
 
+  // ------------------------------------------------------------ context
+
+  /** Make sure sound can play. Works best when called from a tap or key press. */
   ensure() {
+    const c = this.ctx;
+    if (c && (this.stale || c.state === 'closed' || c.state === 'interrupted')) this.replace();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      const ctx = new AC({ latencyHint: 'interactive' });
-      this.ctx = ctx;
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.knee.value = 18;
-      comp.ratio.value = 3.5;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.25;
-      comp.connect(ctx.destination);
-      this.out = ctx.createGain();
-      this.out.gain.value = 0.9;
-      this.out.connect(comp);
-      // tiny room for warmth
-      this.room = ctx.createConvolver();
-      this.room.buffer = this.impulse(1.6);
-      const wet = ctx.createGain();
-      wet.gain.value = 0.16;
-      this.room.connect(wet).connect(this.out);
-      this.piano = ctx.createGain();
-      this.piano.gain.value = 0.55;
-      this.piano.connect(this.out);
-      this.piano.connect(this.room);
-      this.clickBus = ctx.createGain();
-      this.clickBus.connect(this.out);
-    }
-    try {
-      // iOS: play even when the ring/silent switch is on
-      if (navigator.audioSession) navigator.audioSession.type = 'playback';
-    } catch {
-      /* not supported */
+      try {
+        // iOS: play even when the ring/silent switch is on
+        if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      } catch {
+        /* not supported */
+      }
+      this.build(new AC({ latencyHint: 'interactive' }));
     }
     if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
     return this.ctx;
@@ -49,60 +56,270 @@ class AudioEngine {
     return this.ctx ? this.ctx.currentTime : 0;
   }
 
-  impulse(seconds) {
-    const ctx = this.ctx;
-    const len = Math.floor(ctx.sampleRate * seconds);
-    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  replace() {
+    const old = this.ctx;
+    this.ctx = null;
+    this.stale = false;
+    this.voices.clear();
+    if (old) old.close().catch(() => {});
+  }
+
+  /**
+   * After the screen has been off, iOS often hands back an audio context that
+   * says it is running but stays silent until the page is reloaded. So the
+   * engine suspends when the page is hidden and starts a fresh context on the
+   * first tap after it comes back. Clocks follow it (see Clock.follow).
+   */
+  watch() {
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) {
+        this.hiddenAt = performance.now();
+        this.ctx.suspend().catch(() => {});
+      } else {
+        if (performance.now() - this.hiddenAt > 800) this.stale = true;
+        this.ctx.resume().catch(() => {});
+      }
+    });
+    window.addEventListener('pageshow', (e) => {
+      if (e.persisted && this.ctx) this.stale = true;
+    });
+    const wake = () => {
+      if (this.ctx && (this.stale || this.ctx.state !== 'running')) this.ensure();
+    };
+    // only these count as a tap that may start audio on iPhone (pointerdown does not)
+    for (const type of ['touchend', 'click', 'keydown']) {
+      document.addEventListener(type, wake, { capture: true, passive: true });
+    }
+  }
+
+  build(ctx) {
+    this.ctx = ctx;
+    this.gen++;
+    this.rate = ctx.sampleRate;
+    // only catches peaks; normal playing stays below it, so the decay is untouched
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -4;
+    limiter.knee.value = 3;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.15;
+    limiter.connect(ctx.destination);
+    this.out = ctx.createGain();
+    this.out.connect(limiter);
+    this.piano = ctx.createGain();
+    this.piano.connect(this.out);
+    const room = ctx.createConvolver();
+    room.buffer = this.roomImpulse(ctx);
+    const wet = ctx.createGain();
+    wet.gain.value = 0.45;
+    this.piano.connect(room);
+    room.connect(wet).connect(this.out);
+    this.clickBus = ctx.createGain();
+    this.clickBus.connect(this.out);
+  }
+
+  /**
+   * A small, warm room: a few diffuse early reflections, then a tail whose
+   * low end rings longer than its high end, as in a furnished room.
+   */
+  roomImpulse(ctx) {
+    const rate = ctx.sampleRate;
+    const len = Math.round(rate * 2.2);
+    const buf = ctx.createBuffer(2, len, rate);
+    const lpA = 1 - Math.exp((-2 * Math.PI * 1400) / rate);
+    const early = [
+      [0.008, 0.5],
+      [0.013, 0.36],
+      [0.019, 0.4],
+      [0.024, 0.28],
+      [0.031, 0.25],
+      [0.039, 0.19],
+      [0.048, 0.15],
+      [0.061, 0.11],
+    ];
     for (let ch = 0; ch < 2; ch++) {
       const d = buf.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+      const rnd = noise(ch * 977 + 3);
+      // each reflection is a short diffuse burst, a little different in each ear
+      early.forEach(([t, g], k) => {
+        const at = Math.round((t + (k % 3) * (ch ? 0.0011 : -0.0007)) * rate);
+        const side = (k + ch) % 2 ? 1 : 0.7;
+        for (let j = 0; j < 48 && at + j < len; j++) d[at + j] += rnd() * g * side * Math.exp(-j / 10);
+      });
+      let lp = 0;
+      const start = Math.round(0.005 * rate);
+      for (let i = start; i < len; i++) {
+        const t = i / rate;
+        const n = rnd();
+        lp += lpA * (n - lp);
+        const onset = Math.min(1, (t - 0.005) / 0.06);
+        const dark = lp * 2.2 * Math.exp((-6.91 * t) / 1.5);
+        const bright = (n - lp) * 0.3 * Math.exp((-6.91 * t) / 0.55);
+        d[i] += onset * (dark + bright) * 0.22;
+      }
     }
     return buf;
   }
 
-  note(midi, t, dur = 1.6, vel = 0.7) {
-    const ctx = this.ctx;
-    if (!ctx) return;
-    const f = 440 * Math.pow(2, (midi - 69) / 12);
-    const amp = ctx.createGain();
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.Q.value = 0.4;
-    const bright = Math.min(9000, f * 7 + 600);
-    lp.frequency.setValueAtTime(bright, t);
-    lp.frequency.exponentialRampToValueAtTime(Math.max(f * 1.6, 380), t + 1.2);
-    const decay = Math.max(1.2, 4.2 - (midi - 40) * 0.05);
-    const peak = vel * (midi < 48 ? 0.5 : 0.38);
-    const hold = Math.max(0.05, dur);
-    amp.gain.setValueAtTime(0.0001, t);
-    amp.gain.exponentialRampToValueAtTime(peak, t + 0.006);
-    amp.gain.setTargetAtTime(peak * 0.35, t + 0.006, 0.16);
-    if (hold > 0.45) amp.gain.setTargetAtTime(0.0001, t + 0.45, decay / 3.5);
-    amp.gain.setTargetAtTime(0.0001, t + hold, 0.08);
-    const end = t + Math.min(hold, decay) + 0.5;
-    lp.connect(amp).connect(this.piano);
-    const partials = [
-      ['triangle', 1, 1],
-      ['sine', 2, 0.32],
-      ['sine', 3, 0.08],
-      ['sine', 1.003, 0.5],
-    ];
-    for (const [type, mult, g] of partials) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = f * mult;
-      const og = ctx.createGain();
-      og.gain.value = g;
-      o.connect(og).connect(lp);
-      o.start(t);
-      o.stop(end + 0.4);
+  // ------------------------------------------------------------ rendering notes
+
+  /** Render these notes ahead of time, most urgent first. */
+  prepare(midis) {
+    const seen = new Set();
+    const want = [];
+    for (const m of midis) {
+      if (seen.has(m) || this.notes.has(m) || m === this.busy) continue;
+      seen.add(m);
+      want.push(m);
+    }
+    this.queue = want.slice(0, MAX_NOTES - 8);
+    this.pump();
+  }
+
+  pump() {
+    if (this.busy != null) return;
+    while (this.queue.length && this.notes.has(this.queue[0])) this.queue.shift();
+    if (!this.queue.length) return;
+    const midi = this.queue.shift();
+    const rate = renderRate(midi, this.rate);
+    this.busy = midi;
+    const w = this.renderer();
+    if (w) w.postMessage({ midi, rate });
+    else {
+      // no worker: render one note per idle moment on the main thread
+      const later = window.requestIdleCallback || ((f) => setTimeout(f, 30));
+      later(() => this.done(midi, renderNote(midi, rate), rate));
     }
   }
 
-  chord(notes, t = this.now + 0.01, dur = 1.6) {
+  done(midi, data, rate) {
+    if (this.busy === midi) this.busy = null;
+    if (!this.notes.has(midi)) this.store(midi, data, rate);
+    this.pump();
+  }
+
+  renderer() {
+    if (this.worker === undefined) {
+      try {
+        const w = new Worker(new URL('./piano-worker.js', import.meta.url), { type: 'module' });
+        w.onmessage = (e) => this.done(e.data.midi, e.data.data, e.data.rate);
+        w.onerror = () => {
+          // module workers unsupported: fall back to the main thread
+          this.worker = null;
+          const m = this.busy;
+          this.busy = null;
+          if (m != null) this.queue.unshift(m);
+          this.pump();
+        };
+        this.worker = w;
+      } catch {
+        this.worker = null;
+      }
+    }
+    return this.worker;
+  }
+
+  store(midi, data, rate) {
+    let b = null;
+    try {
+      b = new AudioBuffer({ length: data.length, sampleRate: rate, numberOfChannels: 1 });
+    } catch {
+      if (!this.ctx) return null; // older Safari: keep it for when a context exists
+      b = this.ctx.createBuffer(1, data.length, rate);
+    }
+    if (b.copyToChannel) b.copyToChannel(data, 0);
+    else b.getChannelData(0).set(data);
+    this.notes.set(midi, b);
+    while (this.notes.size > MAX_NOTES) this.notes.delete(this.notes.keys().next().value);
+    return b;
+  }
+
+  buffer(midi) {
+    let b = this.notes.get(midi);
+    if (b) {
+      this.notes.delete(midi); // most recently used goes last
+      this.notes.set(midi, b);
+      return b;
+    }
+    // not rendered yet: do it now (a few tens of milliseconds)
+    const rate = renderRate(midi, this.rate);
+    return this.store(midi, renderNote(midi, rate), rate);
+  }
+
+  // ------------------------------------------------------------ playing
+
+  /**
+   * Strike one key at time t with velocity vel (0..1) and hold it for dur
+   * seconds; then the damper comes down.
+   */
+  key(midi, t, dur, vel) {
+    const ctx = this.ctx;
+    const buffer = this.buffer(midi);
+    if (!ctx || !buffer) return;
+    const f0 = frequency(midi);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    // a softer blow meets softer felt, so fewer overtones (renders are struck firmly)
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.5;
+    const bright = vel >= 0.7 ? 18000 : Math.max(f0 * 5, 18000 * (vel / 0.7) ** 3);
+    tone.frequency.value = Math.min(bright, ctx.sampleRate * 0.45);
+    const amp = ctx.createGain();
+    amp.gain.value = 0.45 * (vel / 0.7) ** 2;
+    src.connect(tone).connect(amp);
+    let last = amp;
+    if (ctx.createStereoPanner) {
+      // bass to the left and treble to the right, as the player hears it
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-0.45, Math.min(0.45, (midi - 64) / 60));
+      amp.connect(pan);
+      last = pan;
+    }
+    last.connect(this.piano);
+    src.start(t);
+
+    const v = { src, amp, tone, f0, end: t + buffer.duration };
+    const prev = this.voices.get(midi);
+    if (prev && prev.end > t) this.damp(prev, t, 0.012); // the hammer stops the string it strikes again
+    this.voices.set(midi, v);
+    if (midi < NO_DAMPER_FROM) this.damp(v, t + dur, dampTau(midi));
+    src.onended = () => {
+      if (this.voices.get(midi) === v) this.voices.delete(midi);
+      last.disconnect();
+    };
+  }
+
+  /** Bring the damper down: the felt soaks up the upper partials first. */
+  damp(v, at, tau) {
+    if (at >= v.end) return;
+    v.amp.gain.setTargetAtTime(0, at, tau);
+    v.tone.frequency.setTargetAtTime(Math.max(v.f0 * 1.5, 250), at, tau * 0.5);
+    v.end = at + tau * 9;
+    try {
+      v.src.stop(v.end);
+    } catch {
+      /* older Safari allows one stop() only; the gain is already on its way to zero */
+    }
+  }
+
+  /** Play a chord the way a pianist would: the top note sings a little, the bass is firm, inner notes are softer, and fingers land a few milliseconds apart. */
+  chord(notes, t, dur = 1.6) {
     if (!this.ensure()) return;
-    const sorted = [...notes].sort((a, b) => a - b);
-    sorted.forEach((m, k) => this.note(m, t + k * 0.012, dur, k === sorted.length - 1 ? 0.72 : 0.62));
+    const start = t == null ? this.ctx.currentTime + 0.015 : t;
+    const sorted = [...new Set(notes)].sort((a, b) => a - b);
+    const top = sorted.length - 1;
+    // the hands leave the previous chord as this one lands (keys played again are
+    // re-struck in key(); notes without dampers ring on, as on a real piano)
+    for (const [m, v] of this.voices) {
+      if (!sorted.includes(m) && m < NO_DAMPER_FROM) this.damp(v, start + 0.02, dampTau(m));
+    }
+    sorted.forEach((m, k) => {
+      const accent = k === top ? 0.08 : k === 0 ? 0.04 : -0.03;
+      const vel = 0.6 + accent + (Math.random() - 0.5) * 0.05;
+      this.key(m, start + Math.random() * 0.008, dur, vel);
+    });
   }
 
   click(t, accent = false, volume = 0.6) {
@@ -127,6 +344,7 @@ class AudioEngine {
 }
 
 export const audio = new AudioEngine();
+export { AudioEngine };
 
 /**
  * Beat clock. Positions are in beats; beat 0 is the first chord, the
@@ -143,6 +361,7 @@ export class Clock {
   start(beat, countIn = 0) {
     const ctx = audio.ensure();
     if (!ctx) return;
+    this.gen = audio.gen;
     this.songStart = beat;
     this.anchorTime = ctx.currentTime + 0.1;
     this.anchorBeat = beat - countIn;
@@ -152,6 +371,13 @@ export class Clock {
     this.timer = setInterval(() => this.tick(), 25);
     this.tick();
   }
+  /** The audio context was replaced (its time starts again from 0): carry on from the next beat. */
+  follow() {
+    if (!this.running || this.gen === audio.gen) return;
+    this.gen = audio.gen;
+    this.anchorBeat = this.nextBeat;
+    this.anchorTime = audio.now + 0.08;
+  }
   beatAt(t) {
     return this.anchorBeat + ((t - this.anchorTime) * this.bpm) / 60;
   }
@@ -159,9 +385,11 @@ export class Clock {
     return this.anchorTime + ((b - this.anchorBeat) * 60) / this.bpm;
   }
   position() {
+    this.follow();
     return this.running ? this.beatAt(audio.now) : this.anchorBeat;
   }
   setBpm(bpm) {
+    this.follow();
     if (this.running) {
       const t = audio.now;
       this.anchorBeat = this.beatAt(t);
@@ -170,6 +398,7 @@ export class Clock {
     this.bpm = bpm;
   }
   jump(beat) {
+    this.follow();
     const t = audio.now + 0.05;
     this.anchorBeat = beat;
     this.anchorTime = t;
@@ -178,6 +407,7 @@ export class Clock {
   }
   tick() {
     if (!this.running) return;
+    this.follow();
     const horizon = audio.now + 0.12;
     while (this.timeOf(this.nextBeat) < horizon) {
       const b = this.nextBeat++;

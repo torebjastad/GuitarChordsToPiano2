@@ -94,6 +94,18 @@ export function mountPlayer(root, song, app) {
   function resolve() {
     S.solution = solve(S.events, song.prefs.voicing, pinFor).result;
     computeWindows();
+    warmSound();
+  }
+
+  // render the song's notes in the background, starting from where you are
+  function warmSound() {
+    const n = S.solution.length;
+    const order = [];
+    for (let k = 0; k < n; k++) {
+      const sol = S.solution[(S.idx + k) % n];
+      if (sol) order.push(...sol.lh, ...sol.rh);
+    }
+    audio.prepare(order);
   }
 
   const nextIndex = (i) => (i + 1 < S.events.length ? i + 1 : null);
@@ -451,7 +463,7 @@ export function mountPlayer(root, song, app) {
     const changed = i !== S.idx;
     S.idx = i;
     song.pos = i;
-    app.saveSoon();
+    app.moved(song);
     if (S.playing && !o.fromClock) {
       S.clock.jump(S.starts[i]);
       if (settings.playChords) playEvent(i);
@@ -473,7 +485,7 @@ export function mountPlayer(root, song, app) {
     if (S.playing) stop();
     song.prefs.mode = mode;
     els.player.dataset.mode = mode;
-    app.saveSoon();
+    app.touch(song);
     syncFree();
   }
 
@@ -614,7 +626,7 @@ export function mountPlayer(root, song, app) {
     S.clock?.setBpm(bpm);
     S.free?.setBpm(bpm);
     els.tempo.textContent = bpm;
-    app.saveSoon();
+    app.touch(song);
     return bpm;
   }
 
@@ -728,7 +740,7 @@ export function mountPlayer(root, song, app) {
   }
 
   function afterEdit(rebuildLyrics) {
-    app.saveSoon();
+    app.touch(song);
     resolve();
     renderStage({ scroll: false });
     if (S.lyr) {
@@ -1038,13 +1050,13 @@ export function mountPlayer(root, song, app) {
         p.beatsPerChord = +b.dataset.bpc;
         timing();
         buildLane();
-        app.saveSoon();
+        app.touch(song);
         render();
       } else if (b.dataset.bpb) {
         p.beatsPerBar = +b.dataset.bpb;
         renderHeader();
         buildLane();
-        app.saveSoon();
+        app.touch(song);
         render();
       }
     });
@@ -1107,7 +1119,7 @@ export function mountPlayer(root, song, app) {
     render();
 
     const revoice = () => {
-      app.saveSoon();
+      app.touch(song);
       resolve();
       renderStage({ scroll: false });
     };
@@ -1175,7 +1187,7 @@ export function mountPlayer(root, song, app) {
     d = ((d % 12) + 18) % 12 - 6;
     shiftPins('rh', d);
     shiftPins('lh', d);
-    app.saveSoon();
+    app.touch(song);
     compute();
     renderHeader();
     buildLyrics();
@@ -1235,12 +1247,23 @@ export function mountPlayer(root, song, app) {
     els.nowName.innerHTML = '<span class="empty-note">No chords found</span>';
   }
 
+  // the phone locked or you switched away: pause, and pick the metronome up again on return
+  const onVisibility = () => {
+    if (document.hidden) {
+      if (S.playing) stop();
+      stopFree();
+    } else syncFree();
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+
   return {
+    busy: () => S.playing,
     destroy() {
       stop();
       stopFree();
       ro.disconnect();
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('visibilitychange', onVisibility);
       cancelAnimationFrame(tweenRaf);
     },
   };

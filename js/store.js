@@ -1,7 +1,14 @@
 // Persistence in localStorage.
+//
+// Songs (text, settings, voicing edits) live under one key; where you are in
+// each song and when you last opened it live under another, because those
+// change on every tap and must never rewrite the edits. Writes only touch the
+// songs this tab changed, merged into what is stored, so a second tab or an old
+// suspended one can't overwrite edits made elsewhere.
 import { DEFAULT_VOICING } from './voicing.js';
 
-const SONGS = 'legato.songs.v1';
+export const SONGS = 'legato.songs.v1';
+const META = 'legato.meta.v1';
 const SETTINGS = 'legato.settings.v1';
 
 export const DEFAULT_SETTINGS = {
@@ -40,8 +47,10 @@ const read = (k, fallback) => {
 const write = (k, v) => {
   try {
     localStorage.setItem(k, JSON.stringify(v));
+    return true;
   } catch (e) {
     console.warn('Could not save', e);
+    return false;
   }
 };
 
@@ -49,25 +58,48 @@ export function loadSettings() {
   return { ...DEFAULT_SETTINGS, ...read(SETTINGS, {}) };
 }
 export function saveSettings(s) {
-  write(SETTINGS, s);
+  return write(SETTINGS, s);
 }
+
+const storedList = () => {
+  const list = read(SONGS, []);
+  return Array.isArray(list) ? list.filter((s) => s && s.id) : [];
+};
 
 export function loadSongs() {
-  const list = read(SONGS, []);
-  return Array.isArray(list) ? list.map(normalise) : [];
-}
-export function saveSongs(list) {
-  write(SONGS, list);
+  const meta = read(META, {});
+  return storedList().map((s) => normalise(s, meta[s.id]));
 }
 
-function normalise(s) {
+/** Write the songs changed here and drop the removed ones; every other stored song is left as it is. */
+export function storeSongs(changed, removed = []) {
+  const byId = new Map(storedList().map((s) => [s.id, s]));
+  for (const id of removed) byId.delete(id);
+  for (const s of changed) {
+    const { pos, opened, ...rest } = s;
+    byId.set(s.id, rest);
+  }
+  return write(SONGS, [...byId.values()]);
+}
+
+/** Save the position and last-opened time of the given songs. */
+export function storeMeta(songs, removed = []) {
+  const meta = read(META, {});
+  for (const id of removed) delete meta[id];
+  for (const s of songs) meta[s.id] = { pos: s.pos || 0, opened: s.opened || 0 };
+  return write(META, meta);
+}
+
+function normalise(s, meta) {
   const prefs = { ...defaultPrefs(), ...(s.prefs || {}) };
   prefs.voicing = { ...DEFAULT_VOICING, ...(prefs.voicing || {}) };
   return {
     ...s,
     prefs,
     edits: { inst: {}, byName: {}, dur: {}, ...(s.edits || {}) },
-    pos: s.pos || 0,
+    rev: s.rev || 0,
+    pos: meta ? meta.pos : s.pos || 0,
+    opened: meta ? meta.opened : s.opened || s.created || 0,
   };
 }
 
@@ -84,6 +116,7 @@ export function newSong({ title, artist, content, capo = 0, key = '', url = '', 
     source,
     created: now,
     opened: now,
+    rev: now,
     prefs: defaultPrefs(Number(capo) || 0),
   });
 }

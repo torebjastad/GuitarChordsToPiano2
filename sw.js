@@ -1,6 +1,6 @@
 // Offline support: app files are served network-first (so updates land
 // immediately) with the cache as fallback; fonts are cached as they load.
-const CACHE = 'legato-v2';
+const CACHE = 'legato-v3';
 const SHELL = [
   './',
   'index.html',
@@ -18,6 +18,8 @@ const SHELL = [
   'js/lyrics.js',
   'js/music.js',
   'js/parser.js',
+  'js/piano.js',
+  'js/piano-worker.js',
   'js/player.js',
   'js/store.js',
   'js/ug-extract.js',

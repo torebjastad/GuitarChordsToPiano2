@@ -35,6 +35,23 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 - **Drag sideways on a keyboard** to slide the chord up or down through its inversions. You can undo from the toast that appears.
 - After every edit, the rest of the song is re-optimised around it, so the neighbouring chords still connect smoothly.
 - **Song settings** has transpose, simple triads vs. full chords, hand registers, a "stay centred ↔ move least" slider, finger numbers, note names, next-chord rings and theme.
+- Everything is saved in the browser as you go: songs, their settings and every voicing edit. Several open tabs don't overwrite each other's edits. On iPhone, a Home Screen app keeps its own storage, separate from Safari, so songs edited in one don't appear in the other.
+
+## The piano sound
+
+`js/piano.js` renders each note from a physical model of a grand piano, once, in a background worker (`js/piano-worker.js`); playing a chord then just plays the cached notes. The model covers:
+
+- stiff strings, whose overtones run progressively sharp (inharmonicity), with stretched tuning to match;
+- the hammer striking about 1/8 along the string, and its felt rolling off the upper partials, less so when played harder;
+- the soundboard's weak low-frequency radiation, so bass notes are heard mostly through their overtones;
+- two or three slightly mistuned unison strings, which give the fast-then-slow two-stage decay and the gentle beating of a held chord;
+- upper partials dying faster than the fundamental, so the tone darkens as it rings;
+- "phantom" partials from the strings' lengthwise motion in the bass, and a soft hammer thump and treble knock;
+- dampers that come down when a chord is released or the next one is played, and a small warm room.
+
+Chords are voiced the way a pianist plays them: the top note slightly louder, inner notes softer, fingers landing a few milliseconds apart.
+
+After the iPhone screen has been off, iOS can leave web audio silent. Legato starts a fresh audio context on the first tap after you come back, so sound returns without reloading.
 
 ## How the voicing works
 
@@ -59,7 +76,9 @@ js/lyrics.js                 lyric layout with per-syllable chord anchors
 js/keyboard.js               SVG keyboards, 88-key overview, mini keyboards
 js/player.js                 practice screen, editor, tempo and settings sheets
 js/library.js, importer.js   song list, import sheet, bookmarklet
-js/audio.js                  piano synth, metronome, lookahead clock
+js/store.js                  saving songs, edits and settings
+js/piano.js, piano-worker.js physical piano model, rendered off the main thread
+js/audio.js                  playback, dampers, room, metronome, lookahead clock
 server.js, api/ug.js, lib/   local server and the UG import endpoint
 tools/make-icons.mjs         regenerates the app icons (needs Edge/Chrome)
 test/                        npm test
