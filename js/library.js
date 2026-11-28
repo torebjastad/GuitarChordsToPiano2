@@ -2,7 +2,7 @@
 import { icon, mark } from './icons.js';
 import { esc, openSheet, toast, confirmDialog, chordHTML } from './ui.js';
 import { parseSong, guessMeta } from './parser.js';
-import { transposeChordName } from './music.js';
+import { transposeSong } from './music.js';
 import { importFromUrl, bookmarklet, findUrl } from './importer.js';
 import { newSong } from './store.js';
 import { heroArt } from './art.js';
@@ -14,8 +14,7 @@ function summary(song) {
   if (!s) {
     const p = parseSong(song.content);
     const uniq = [];
-    for (const e of p.events) {
-      const n = transposeChordName(e.name, song.prefs.transpose || 0);
+    for (const n of transposeSong(p.events.map((e) => e.name), song.prefs.transpose || 0)) {
       if (!/^N\.?C/i.test(n) && !uniq.includes(n)) uniq.push(n);
     }
     s = { count: p.events.length, chords: uniq };
@@ -244,7 +243,8 @@ export function openImport(app, preset = '') {
       if (m.title) t.value = m.title;
       if (m.artist) a.value = m.artist;
     }
-    const capo = /capo[:\s]*(\d{1,2})/i.exec(text);
+    const capo = /capo[^\d
+]{0,16}?(\d{1,2})/i.exec(text); // "Capo 2", "Capo: 2", "Capo on 2nd fret"
     if (capo && q('[data-capo]').value === '0') q('[data-capo]').value = capo[1];
   });
   if (preset) goLink();

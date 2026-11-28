@@ -1,5 +1,5 @@
 // The practice screen.
-import { parseChord, transposeChordName, noteName, noteLabel, prettyChord, spellChord, spellingMap, mod12, octaveOf } from './music.js';
+import { parseChord, transposeSong, noteName, noteLabel, prettyChord, spellChord, spellingMap, mod12, octaveOf } from './music.js';
 import { parseSong } from './parser.js';
 import { solve, rhAlternatives, lhAlternatives, rhLadder, shapeLabel, shapeShort, LH_STYLES, movement } from './voicing.js';
 import { keyboardSVG, overviewSVG, miniSVG, whiteIndex, windowFor } from './keyboard.js';
@@ -40,8 +40,9 @@ export function mountPlayer(root, song, app) {
 
   function compute() {
     const t = song.prefs.transpose || 0;
+    const names = transposeSong(S.parsed.events.map((e) => (isNC(e.name) ? 'N.C.' : e.name)), t);
     S.events = S.parsed.events.map((e, i) => {
-      const name = isNC(e.name) ? 'N.C.' : transposeChordName(e.name, t);
+      const name = names[i];
       const chord = isNC(name) ? null : parseChord(name);
       return { ...e, i, orig: e.name, name, chord };
     });

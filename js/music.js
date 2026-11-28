@@ -241,18 +241,65 @@ function preferFlat(root, acc, minor) {
 }
 
 /** Transpose a chord symbol by `semis`, re-spelling the root sensibly. */
-export function transposeChordName(name, semis) {
+/**
+ * Transpose a chord symbol. flats: true/false spells every accidental as a flat/sharp
+ * (so a whole song follows one key); left out, each chord picks its own usual spelling.
+ */
+export function transposeChordName(name, semis, flats) {
   if (!semis) return name;
   const c = parseChord(name);
   if (!c) return name;
   const root = mod12(c.root + semis);
-  const rootName = (c.minor ? MINOR_ROOT : MAJOR_ROOT)[root];
+  const names = flats === true ? FLAT : flats === false ? SHARP : null;
+  const rootName = names ? names[root] : (c.minor ? MINOR_ROOT : MAJOR_ROOT)[root];
   let out = rootName + c.quality;
   if (c.bass !== null) {
     const b = mod12(c.bass + semis);
-    out += '/' + (rootName.includes('b') ? FLAT[b] : BASS_SHARP[b]);
+    out += '/' + (names ? names[b] : rootName.includes('b') ? FLAT[b] : BASS_SHARP[b]);
   }
   return out;
+}
+
+// major keys written with flats: F, Bb, Eb, Ab, Db, Gb (the others use sharps)
+const FLAT_KEYS = new Set([5, 10, 3, 8, 1, 6]);
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+const MINOR_DEGREES = new Set([2, 4, 9]); // ii, iii, vi
+
+/**
+ * Guess the key from a song's chords ({ root, minor } after transposing) and say
+ * whether it is written with flats: each chord whose root and quality fit a key
+ * scores for it, and the first and last chords count extra as likely tonics.
+ */
+export function keyUsesFlats(chords) {
+  if (!chords.length) return false;
+  let best = 0;
+  let bestScore = -1;
+  for (let k = 0; k < 12; k++) {
+    let score = 0;
+    chords.forEach((c, i) => {
+      const deg = mod12(c.root - k);
+      if (!MAJOR_SCALE.includes(deg)) return;
+      score += MINOR_DEGREES.has(deg) === !!c.minor ? 2 : 1;
+      if ((i === 0 || i === chords.length - 1) && (deg === 0 || (deg === 9 && c.minor))) score += 3;
+    });
+    if (score > bestScore) {
+      bestScore = score;
+      best = k;
+    }
+  }
+  return FLAT_KEYS.has(best);
+}
+
+/** Transpose all of a song's chord names, spelled consistently for the key they end up in. */
+export function transposeSong(names, semis) {
+  if (!semis) return names.slice();
+  const roots = [];
+  for (const n of names) {
+    const c = parseChord(n);
+    if (c) roots.push({ root: mod12(c.root + semis), minor: c.minor });
+  }
+  const flats = keyUsesFlats(roots);
+  return names.map((n) => transposeChordName(n, semis, flats));
 }
 
 /** Split a chord symbol into display parts: root, accidental, quality, bass. */
