@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/engine.test.mjs && node test/parser.test.mjs && node test/lyrics.test.mjs && node test/chords.test.mjs && node test/store.test.mjs && node test/piano.test.mjs"
+    "test": "node test/engine.test.mjs && node test/parser.test.mjs && node test/lyrics.test.mjs && node test/chords.test.mjs && node test/store.test.mjs && node test/piano.test.mjs && node test/meter.test.mjs"
   },
   "engines": {
     "node": ">=18"

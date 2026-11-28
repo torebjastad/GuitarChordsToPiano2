@@ -1,6 +1,7 @@
 // Extracts the chord sheet from an Ultimate Guitar tab page.
 // Shared by the browser (when a generic proxy hands back raw HTML) and the
 // small Node proxy in /lib (which returns the extracted JSON).
+import { detectTiming } from './meter.js';
 
 const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#039': "'" };
 
@@ -43,6 +44,8 @@ export function fromStoreData(d, url) {
     type: tab.type || '',
     url: tab.tab_url || url || '',
     content,
+    // time signature and tempo, read from the contributor's strumming pattern
+    timing: detectTiming({ strummings: view.strummings, content }),
   };
 }
 

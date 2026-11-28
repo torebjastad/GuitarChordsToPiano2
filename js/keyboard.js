@@ -27,8 +27,11 @@ const r1 = (x) => Math.round(x * 10) / 10;
 
 /**
  * Large keyboard for one hand.
- * o = { width, height, w0, n, on: [{ midi, finger, label }], ghost: Set<midi>, hold: Set<midi>,
- *       fingers: bool, uid }
+ * o = { width, height, w0, n, on: [{ midi, finger, label }], ghost: Map<midi, finger> (keys of the
+ *       next chord not played now), hold: Set<midi> (keys in both chords), fingers: bool, uid }
+ *
+ * Now: the key is filled and a solid dot carries the finger number.
+ * Next: the key is striped and an open ring carries the finger to use next.
  */
 export function keyboardSVG(o) {
   const { width: W, height: H, w0, n } = o;
@@ -44,6 +47,8 @@ export function keyboardSVG(o) {
   out.push(`<defs>
     <linearGradient id="${uid}-sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-sh0"/><stop offset=".22" class="st-sh1"/><stop offset="1" class="st-sh2"/></linearGradient>
     <linearGradient id="${uid}-eb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="st-eb0"/><stop offset="1" class="st-eb1"/></linearGradient>
+    <pattern id="${uid}-nx" patternUnits="userSpaceOnUse" width="8" height="8" patternTransform="rotate(45)"><rect width="8" height="8" class="nx-bg"/><rect width="3.4" height="8" class="nx-st"/></pattern>
+    <pattern id="${uid}-nxb" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" class="nxb-bg"/><rect width="3" height="7" class="nxb-st"/></pattern>
   </defs>`);
 
   const markers = [];
@@ -56,7 +61,8 @@ export function keyboardSVG(o) {
     if (m < LOWEST || m > HIGHEST) continue;
     const x = (w - w0) * kw;
     const on = onMap.get(m);
-    out.push(`<rect class="kw${on ? ' on' : ''}" x="${r1(x + 0.6)}" y="0" width="${r1(kw - 1.2)}" height="${r1(H - 0.5)}" rx="${r1(Math.min(6, kw * 0.16))}"/>`);
+    const next = !on && o.ghost.has(m);
+    out.push(`<rect class="kw${on ? ' on' : next ? ' nx' : ''}" x="${r1(x + 0.6)}" y="0" width="${r1(kw - 1.2)}" height="${r1(H - 0.5)}" rx="${r1(Math.min(6, kw * 0.16))}"${next ? ` style="fill:url(#${uid}-nx)"` : ''}/>`);
     const cx = x + kw / 2;
     if (on || o.ghost.has(m)) {
       markers.push({ cx, cy: H - rad - Math.max(5, kw * 0.18), m, on, black: false });
@@ -74,7 +80,9 @@ export function keyboardSVG(o) {
     const x = cx - bw / 2;
     if (x > W || x + bw < 0) continue;
     const on = onMap.get(m);
-    out.push(`<rect class="kbk${on ? ' on' : ''}" x="${r1(x)}" y="-2" width="${r1(bw)}" height="${r1(bh + 2)}" rx="${r1(Math.min(4, bw * 0.18))}" ${on ? '' : `fill="url(#${uid}-eb)"`}/>`);
+    const next = !on && o.ghost.has(m);
+    const fill = on ? '' : next ? ` style="fill:url(#${uid}-nxb)"` : ` fill="url(#${uid}-eb)"`;
+    out.push(`<rect class="kbk${on ? ' on' : next ? ' nx' : ''}" x="${r1(x)}" y="-2" width="${r1(bw)}" height="${r1(bh + 2)}" rx="${r1(Math.min(4, bw * 0.18))}"${fill}/>`);
     out.push(`<rect class="kbk-hi" x="${r1(x + bw * 0.14)}" y="${r1(felt)}" width="${r1(bw * 0.72)}" height="${r1(bh * 0.86 - felt)}" rx="${r1(bw * 0.12)}"/>`);
     if (on || o.ghost.has(m)) markers.push({ cx, cy: bh - rad - Math.max(4, bw * 0.16), m, on, black: true });
   }
@@ -94,7 +102,10 @@ export function keyboardSVG(o) {
       }
       out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk on">${g.join('')}</g></g>`);
     } else {
-      out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk ghost"><circle class="ring" r="${r1(rad * 0.78)}"/></g></g>`);
+      const f = o.fingers ? o.ghost.get(k.m) : '';
+      const ring = `<circle class="ring" r="${r1(rad - 1.4)}"/>`;
+      const num = f ? `<text class="gfn" y="${r1(fs * 0.34)}" font-size="${r1(fs * 0.92)}">${f}</text>` : '';
+      out.push(`<g transform="translate(${r1(k.cx)} ${r1(k.cy)})"><g class="mk ghost${k.black ? ' on-black' : ''}">${ring}${num}</g></g>`);
     }
   }
   return out.join('');

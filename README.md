@@ -20,13 +20,16 @@ The server prints a **Network** address as well, such as `http://192.168.1.20:51
 - **Bookmark:** the import sheet has a "Send to Legato" bookmarklet. Tap it while you're on a UG chords page and the song opens in Legato. This works even when the app is hosted without a server.
 - **Paste text:** plain chords-over-lyrics, Ultimate Guitar markup, or ChordPro (`[Am]like this`). Title, artist and capo are picked up automatically when they're in the text.
 
+Ultimate Guitar has no time-signature field, but most chord pages carry the contributor's strumming pattern: a tempo, eighths or sixteenths, and whether the feel is triplet. Legato reads the time signature and tempo from that (triplet strumming means compound time such as 6/8), or from `{time: 6/8}` and `{tempo: 118}` in pasted ChordPro. You can always change them in the tempo sheet, and songs imported earlier have a button there to read them from the tab.
+
 If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 means everything goes up 2 semitones). You can switch back to "as written" in Song settings.
 
 ## Practising
 
 - **Step** mode: tap **Next**, the Next card, a chord in the lyrics, or press Space, → or PageDown. Bluetooth page-turner pedals work too.
 - **Auto** mode: plays through at your tempo with a count-in. A progress ring on the Next card counts down the beats to the next change, and the timeline shows what's coming. Each chord lasts 4 beats by default. You can change the default in the tempo sheet, or per chord in the chord editor.
-- **Metronome:** the metronome button works in both modes. You can also hear each chord as you reach it (Play chords).
+- **Metronome:** the metronome button works in both modes. Pick the time signature in the tempo sheet (2/4 to 12/8). In 6/8, 9/8 and 12/8 the tempo counts dotted quarters, and the metronome ticks the eighths in between softly. You can also hear each chord as you reach it (Play chords).
+- **Keyboards:** the chord you play now has filled keys and solid dots with finger numbers. The next chord has striped keys and open rings with the finger to use next. A ring around a dot means that key stays down.
 - The syllable where each chord lands is underlined in the lyrics, and the current one is highlighted.
 
 ## Changing voicings

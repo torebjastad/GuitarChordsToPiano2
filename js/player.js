@@ -7,6 +7,8 @@ import { renderLyrics } from './lyrics.js';
 import { icon } from './icons.js';
 import { chordHTML, esc, clamp, openSheet, toast, holdRepeat, anySheetOpen } from './ui.js';
 import { audio, Clock } from './audio.js';
+import { METERS, meterOf } from './meter.js';
+import { importFromUrl } from './importer.js';
 
 const isNC = (n) => /^N\.?C\.?$/i.test(n);
 const pretty = (n) => n.replace('#', '♯').replace(/([A-G])b/, '$1♭');
@@ -179,6 +181,7 @@ export function mountPlayer(root, song, app) {
     track: $('.lane-track'),
     lyrics: $('.lyrics'),
     tempo: $('.tempo-chip b'),
+    tempoUnit: $('.tempo-chip span'),
     metro: $('.metro'),
   };
 
@@ -193,6 +196,7 @@ export function mountPlayer(root, song, app) {
     else if (t) bits.push(`Transposed ${t > 0 ? '+' : ''}${t}`);
     els.artist.textContent = bits.join(' · ');
     els.tempo.textContent = song.prefs.bpm;
+    els.tempoUnit.textContent = song.prefs.meter && song.prefs.meter !== '4/4' ? song.prefs.meter : 'bpm';
     els.metro.setAttribute('aria-pressed', settings.metronome ? 'true' : 'false');
     els.beats.innerHTML = '<i></i>'.repeat(song.prefs.beatsPerBar);
   }
@@ -287,7 +291,12 @@ export function mountPlayer(root, song, app) {
       w0: S.view[hand],
       n: S.win.n,
       on,
-      ghost: new Set(nextNotes.filter((m) => !notes.includes(m))),
+      // keys of the next chord, with the finger that goes there
+      ghost: new Map(
+        nextNotes
+          .map((m, k) => [m, (hand === 'rh' ? nsol.fingersR : nsol.fingersL)?.[k] ?? ''])
+          .filter(([m]) => !notes.includes(m)),
+      ),
       hold: new Set(nextNotes.filter((m) => notes.includes(m))),
       fingers: settings.fingers,
       uid: hand,
@@ -490,9 +499,13 @@ export function mountPlayer(root, song, app) {
   }
 
   function onBeat(b, t) {
-    const bpb = song.prefs.beatsPerBar;
+    const { beats, sub } = meterOf(song.prefs.meter);
     const counting = S.playing && b < S.clock.songStart;
-    if (settings.metronome || counting) audio.click(t, ((b % bpb) + bpb) % bpb === 0, settings.metroVol);
+    if (settings.metronome || counting) {
+      audio.click(t, ((b % beats) + beats) % beats === 0 ? 2 : 1, settings.metroVol);
+      const step = 60 / song.prefs.bpm / sub;
+      for (let k = 1; k < sub; k++) audio.click(t + k * step, 0, settings.metroVol);
+    }
     if (S.playing && !counting && settings.playChords) {
       const i = S.startMap.get(b);
       if (i != null && S.solution[i]) {
@@ -527,7 +540,8 @@ export function mountPlayer(root, song, app) {
     S.lastBeat = null;
     els.player.classList.add('is-playing');
     S.clock = new Clock(song.prefs.bpm, onBeat);
-    S.clock.start(S.starts[S.idx], settings.countIn ? song.prefs.beatsPerBar : 0);
+    const bar = song.prefs.beatsPerBar;
+    S.clock.start(S.starts[S.idx], settings.countIn ? (bar < 3 ? bar * 2 : bar) : 0);
     wake(true);
     S.lastUserScroll = 0;
     loop();
@@ -1053,7 +1067,7 @@ export function mountPlayer(root, song, app) {
       sh.body.innerHTML = `
         <div class="bpm-big">
           <button class="round" data-d="-1" aria-label="Slower">${icon('minus')}</button>
-          <div class="bpm-val"><b>${p.bpm}</b><span>beats per minute</span></div>
+          <div class="bpm-val"><b>${p.bpm}</b><span>${meterOf(p.meter).sub > 1 ? 'dotted-quarter beats per minute' : 'beats per minute'}</span></div>
           <button class="round" data-d="1" aria-label="Faster">${icon('plus')}</button>
         </div>
         <input class="range" type="range" min="40" max="220" step="1" value="${p.bpm}" aria-label="Tempo">
@@ -1061,13 +1075,29 @@ export function mountPlayer(root, song, app) {
         <div class="set-group">
           <div class="set-row"><div><b>Beats per chord</b><small>Default length of each chord in Auto mode</small></div></div>
           <div class="chips">${[1, 2, 3, 4, 6, 8].map((b) => `<button class="chip${b === p.beatsPerChord ? ' on' : ''}" data-bpc="${b}">${b}</button>`).join('')}</div>
-          <div class="set-row"><div><b>Beats per bar</b><small>Accents the metronome</small></div></div>
-          <div class="chips">${[2, 3, 4, 6].map((b) => `<button class="chip${b === p.beatsPerBar ? ' on' : ''}" data-bpb="${b}">${b}</button>`).join('')}</div>
+          <div class="set-row"><div><b>Time signature</b><small>${meterNote()}</small></div></div>
+          <div class="chips meters">${Object.keys(METERS).map((m) => `<button class="chip${m === p.meter ? ' on' : ''}" data-meter="${m}">${m}</button>`).join('')}</div>
+          ${song.url && !song.timing ? `<button class="btn ghost wide" data-read-tab>${icon('link')}Read time signature and tempo from the tab</button>` : ''}
           <label class="set-row toggle"><div><b>Count-in</b><small>One bar of clicks before Auto starts</small></div><input type="checkbox" data-set="countIn" ${settings.countIn ? 'checked' : ''}><i></i></label>
           <label class="set-row toggle"><div><b>Play chords</b><small>Hear each chord as it comes up</small></div><input type="checkbox" data-set="playChords" ${settings.playChords ? 'checked' : ''}><i></i></label>
           <div class="set-row"><div><b>Metronome volume</b></div><input class="range small" type="range" min="0" max="1" step="0.05" value="${settings.metroVol}" data-vol></div>
         </div>`;
       sh.body.querySelectorAll('[data-d]').forEach((b) => holdRepeat(b, () => upd(setBpm(p.bpm + +b.dataset.d))));
+    };
+    function meterNote() {
+      const tm = song.timing;
+      if (tm && tm.meter && tm.meter === p.meter) {
+        return tm.from === 'text' ? 'As written in the song text' : "Read from the tab's strumming pattern. Change it if it feels wrong";
+      }
+      if (tm && tm.meter) return `The tab suggested ${tm.meter}`;
+      return meterOf(p.meter).sub > 1 ? 'Three eighths to each beat; the metronome ticks them softly' : 'Accents the first beat of each bar';
+    }
+    const setMeter = (m) => {
+      p.meter = m;
+      p.beatsPerBar = meterOf(m).beats;
+      renderHeader();
+      buildLane();
+      app.touch(song);
     };
     const upd = (bpm) => {
       sh.body.querySelector('.bpm-val b').textContent = bpm;
@@ -1110,12 +1140,24 @@ export function mountPlayer(root, song, app) {
         buildLane();
         app.touch(song);
         render();
-      } else if (b.dataset.bpb) {
-        p.beatsPerBar = +b.dataset.bpb;
-        renderHeader();
-        buildLane();
-        app.touch(song);
+      } else if (b.dataset.meter) {
+        setMeter(b.dataset.meter);
         render();
+      } else if (b.hasAttribute('data-read-tab')) {
+        // songs imported before this was read: fetch the tab again for its timing
+        b.disabled = true;
+        b.innerHTML = '<span class="spinner"></span>Reading the tab…';
+        importFromUrl(song.url, settings)
+          .then((data) => {
+            const tm = data.timing;
+            song.timing = tm || { meter: null, bpm: null, from: 'none' };
+            if (tm && tm.meter) setMeter(tm.meter);
+            if (tm && tm.bpm) setBpm(tm.bpm);
+            app.touch(song);
+            toast(tm && (tm.meter || tm.bpm) ? `From the tab: ${[tm.meter, tm.bpm && tm.bpm + ' bpm'].filter(Boolean).join(', ')}` : "The tab doesn't say");
+          })
+          .catch((err) => toast(`Couldn't read the tab: ${err.message}`))
+          .finally(() => render());
       }
     });
   }
@@ -1158,7 +1200,7 @@ export function mountPlayer(root, song, app) {
           <h3>Display</h3>
           ${toggle('fingers', 'Finger numbers', '1 = thumb … 5 = little finger')}
           ${toggle('noteNames', 'Note names on keys', '')}
-          ${toggle('ghosts', 'Show the next chord', 'Rings mark where your fingers go next')}
+          ${toggle('ghosts', 'Show the next chord', 'Striped keys and open rings show where your fingers go next')}
           <div class="set-row"><div><b>Theme</b></div>
             <div class="seg-mini">${['auto', 'dark', 'light'].map((th) => `<button data-theme="${th}" class="${settings.theme === th ? 'on' : ''}">${th[0].toUpperCase() + th.slice(1)}</button>`).join('')}</div></div>
         </div>

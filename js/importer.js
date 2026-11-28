@@ -3,6 +3,7 @@
 // bookmarklet that runs on the Ultimate Guitar page itself.
 import { extractUG, isUGUrl } from './ug-extract.js';
 import { IMPORT_SERVER } from './config.js';
+import { detectTiming } from './meter.js';
 
 const PUBLIC_PROXIES = [
   (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
@@ -66,7 +67,7 @@ export async function importFromUrl(input, settings) {
 
 /** Bookmarklet: run it on an Ultimate Guitar page to send the song to this app. */
 export function bookmarklet(appUrl) {
-  const code = `(function(){try{var d=null;try{d=window.UGAPP.store.page.data}catch(e){}if(!d||!d.tab_view){var s=document.querySelector('.js-store');d=JSON.parse(s.getAttribute('data-content')).store.page.data}var t=d.tab||{},v=d.tab_view||{},m=v.meta||{};if(!v.wiki_tab||!v.wiki_tab.content)throw 0;var o={title:t.song_name,artist:t.artist_name,capo:m.capo||0,key:m.tonality||t.tonality_name||'',url:location.href,content:v.wiki_tab.content};location.href=${JSON.stringify(
+  const code = `(function(){try{var d=null;try{d=window.UGAPP.store.page.data}catch(e){}if(!d||!d.tab_view){var s=document.querySelector('.js-store');d=JSON.parse(s.getAttribute('data-content')).store.page.data}var t=d.tab||{},v=d.tab_view||{},m=v.meta||{};if(!v.wiki_tab||!v.wiki_tab.content)throw 0;var o={title:t.song_name,artist:t.artist_name,capo:m.capo||0,key:m.tonality||t.tonality_name||'',url:location.href,content:v.wiki_tab.content,s:(v.strummings||[]).slice(0,1).map(function(p){return{bpm:p.bpm,den:p.denuminator,tri:p.is_triplet,n:(p.measures||[]).length}})};location.href=${JSON.stringify(
     appUrl,
   )}+'#ug='+encodeURIComponent(JSON.stringify(o))}catch(e){alert('Open a Chords page on Ultimate Guitar first, then use this bookmark.')}})()`;
   return 'javascript:' + code;
@@ -78,7 +79,10 @@ export function readHashImport() {
   if (!h.startsWith('#ug=')) return null;
   try {
     const o = JSON.parse(decodeURIComponent(h.slice(4)));
-    return o && o.content ? o : null;
+    if (!o || !o.content) return null;
+    o.timing = detectTiming({ strummings: o.s, content: o.content });
+    delete o.s;
+    return o;
   } catch {
     return null;
   }

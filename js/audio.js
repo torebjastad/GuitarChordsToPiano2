@@ -431,21 +431,24 @@ class AudioEngine {
     });
   }
 
-  click(t, accent = false, volume = 0.6) {
+  /** level: 2 (or true) first beat of the bar, 1 (or false) a beat, 0 a soft eighth between beats in compound time. */
+  click(t, level = 1, volume = 0.6) {
     const ctx = this.ctx;
     if (!ctx || volume <= 0) return;
+    const lv = level === true ? 2 : level === false ? 1 : level;
     const o = ctx.createOscillator();
     const g = ctx.createGain();
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = accent ? 2500 : 1800;
+    bp.frequency.value = [2600, 1800, 2500][lv];
     bp.Q.value = 6;
     o.type = 'square';
-    o.frequency.value = accent ? 1250 : 900;
-    const v = volume * (accent ? 0.9 : 0.55);
+    o.frequency.value = [1500, 900, 1250][lv];
+    const v = volume * [0.2, 0.55, 0.9][lv];
+    const len = lv ? 0.05 : 0.03;
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(v, t + 0.002);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
     o.connect(bp).connect(g).connect(this.clickBus);
     o.start(t);
     o.stop(t + 0.07);

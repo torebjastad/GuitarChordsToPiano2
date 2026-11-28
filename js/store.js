@@ -6,6 +6,7 @@
 // songs this tab changed, merged into what is stored, so a second tab or an old
 // suspended one can't overwrite edits made elsewhere.
 import { DEFAULT_VOICING } from './voicing.js';
+import { meterOf, meterFromBeats, timingFromText } from './meter.js';
 
 export const SONGS = 'legato.songs.v1';
 const META = 'legato.meta.v1';
@@ -30,7 +31,8 @@ export function defaultPrefs(capo = 0) {
     transpose: capo || 0,
     bpm: 84,
     beatsPerChord: 4,
-    beatsPerBar: 4,
+    meter: '4/4',
+    beatsPerBar: 4, // follows the meter
     mode: 'step',
     voicing: { ...DEFAULT_VOICING },
   };
@@ -93,6 +95,8 @@ export function storeMeta(songs, removed = []) {
 function normalise(s, meta) {
   const prefs = { ...defaultPrefs(), ...(s.prefs || {}) };
   prefs.voicing = { ...DEFAULT_VOICING, ...(prefs.voicing || {}) };
+  if (!s.prefs || !s.prefs.meter) prefs.meter = meterFromBeats(prefs.beatsPerBar);
+  prefs.beatsPerBar = meterOf(prefs.meter).beats;
   return {
     ...s,
     prefs,
@@ -103,8 +107,13 @@ function normalise(s, meta) {
   };
 }
 
-export function newSong({ title, artist, content, capo = 0, key = '', url = '', source = 'paste', id }) {
+export function newSong({ title, artist, content, capo = 0, key = '', url = '', source = 'paste', id, timing }) {
   const now = Date.now();
+  // what the tab says about time signature and tempo, if anything
+  const tm = timing || timingFromText(content) || null;
+  const prefs = defaultPrefs(Number(capo) || 0);
+  if (tm && tm.meter) prefs.meter = tm.meter;
+  if (tm && tm.bpm) prefs.bpm = tm.bpm;
   return normalise({
     id: id || 's' + now.toString(36) + Math.random().toString(36).slice(2, 6),
     title: (title || '').trim() || 'Untitled song',
@@ -117,6 +126,7 @@ export function newSong({ title, artist, content, capo = 0, key = '', url = '', 
     created: now,
     opened: now,
     rev: now,
-    prefs: defaultPrefs(Number(capo) || 0),
+    timing: tm,
+    prefs,
   });
 }
