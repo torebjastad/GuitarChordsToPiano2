@@ -32,7 +32,7 @@ const r1 = (x) => Math.round(x * 10) / 10;
  *
  * Now: the key is filled and a solid dot carries the finger number.
  * Next: a white ring at the top of the key carries the finger to use next. A white key whose
- * black neighbour also has a ring gets its ring just below the black keys instead, so they never collide.
+ * black neighbour also has a ring gets its ring nudged down just enough that the two don't overlap.
  */
 export function keyboardSVG(o) {
   const { width: W, height: H, w0, n } = o;
@@ -88,12 +88,19 @@ export function keyboardSVG(o) {
   const rr = Math.max(6.5, Math.min(rad - 1.2, kw * 0.38));
   const nextKeys = [...o.ghost.keys(), ...o.hold.keys()];
   const topY = felt + rr + 2;
-  const lowY = bh + rr + 3;
   const nextRing = (m, finger) => {
     const black = isBlackPc(mod12(m));
     const cx = keyX(m, w0, kw);
-    const clash = !black && nextKeys.some((n) => isBlackPc(mod12(n)) && Math.abs(keyX(n, w0, kw) - cx) < 2 * rr + 2);
-    const cy = clash ? lowY : topY;
+    // a white key's ring moves down just enough to clear a neighbouring black key's ring
+    let cy = topY;
+    if (!black) {
+      for (const n of nextKeys) {
+        if (!isBlackPc(mod12(n))) continue;
+        const dx = Math.abs(keyX(n, w0, kw) - cx);
+        const need = 2 * rr + 1.5;
+        if (dx < need) cy = Math.max(cy, topY + Math.sqrt(need * need - dx * dx));
+      }
+    }
     const f = o.fingers ? finger : '';
     const fz = Math.min(fs * 0.86, rr * 1.35);
     const num = f ? `<text class="gfn" y="${r1(fz * 0.36)}" font-size="${r1(fz)}">${f}</text>` : '';

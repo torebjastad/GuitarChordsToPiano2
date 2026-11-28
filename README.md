@@ -29,7 +29,7 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 - **Step** mode: tap **Next**, the Next card, a chord in the lyrics, or press Space, → or PageDown. Bluetooth page-turner pedals work too.
 - **Auto** mode: plays through at your tempo with a count-in. A progress ring on the Next card counts down the beats to the next change, and the timeline shows what's coming. Each chord lasts 4 beats by default. You can change the default in the tempo sheet, or per chord in the chord editor.
 - **Metronome:** the metronome button works in both modes. Pick the time signature in the tempo sheet (2/4 to 12/8). In 6/8, 9/8 and 12/8 the tempo counts eighth notes, accented in threes (ONE two three FOUR five six). You can also hear each chord as you reach it (Play chords).
-- **Keyboards:** the chord you play now has filled keys and solid dots with finger numbers. The next chord shows white rings with the finger to use next, in a row along the top of the keys (a white key whose black neighbour also has a ring gets its ring just below the black keys).
+- **Keyboards:** the chord you play now has filled keys and solid dots with finger numbers. The next chord shows white rings with the finger to use next, in a row along the top of the keys (a white key whose black neighbour also has a ring is nudged down just enough that the two do not overlap).
 - The syllable where each chord lands is underlined in the lyrics, and the current one is highlighted.
 
 ## Changing voicings
