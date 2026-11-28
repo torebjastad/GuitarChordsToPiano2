@@ -44,7 +44,19 @@ function params(opts) {
 
 // ---------------------------------------------------------------- shapes
 
-function rhTones(chord, detail, lhHasRoot) {
+/**
+ * What the left hand covers: with a left-hand pattern it plays the bass
+ * (the root, or the slash bass); with "None" the right hand must include the
+ * slash bass itself, as its lowest note.
+ */
+function handRoles(chord, style) {
+  const lhPlays = style !== 'none';
+  return { lhHasRoot: lhPlays && chord.bass === null, bassInRH: !lhPlays && chord.bass !== null };
+}
+
+const THIRDS = ['3', 'b3', '2', '4'];
+
+function rhTones(chord, detail, lhHasRoot, bassInRH) {
   let tones = chord.tones;
   if (detail === 'simple') {
     tones = tones.filter((t) => !t.ext && !['6', '7', 'maj7', 'bb7'].includes(t.role));
@@ -56,13 +68,27 @@ function rhTones(chord, detail, lhHasRoot) {
     seen.add(pc);
     return true;
   });
-  while (tones.length > 4) {
+  if (bassInRH) {
+    const biv = mod12(chord.bass - chord.root);
+    if (!seen.has(biv)) tones = [...tones, { iv: biv, role: 'bass' }];
+  }
+  // one hand plays at most four notes (five when it also carries the bass)
+  const limit = bassInRH ? 5 : 4;
+  while (tones.length > limit) {
     let idx = lhHasRoot ? tones.findIndex((t) => t.role === 'R') : -1;
     if (idx < 0) idx = tones.findIndex((t) => t.opt && t.ext);
     if (idx < 0) idx = tones.findIndex((t) => t.role === '5' && t.opt);
     if (idx < 0) idx = tones.findIndex((t) => t.role === '11');
     if (idx < 0) idx = tones.findIndex((t) => t.ext);
-    if (idx < 0) idx = tones.length - 1;
+    if (idx < 0) {
+      for (let k = tones.length - 1; k >= 0; k--) {
+        if (!['R', 'bass', ...THIRDS].includes(tones[k].role)) {
+          idx = k;
+          break;
+        }
+      }
+    }
+    if (idx < 0) break;
     tones = tones.filter((_, k) => k !== idx);
   }
   return tones;
@@ -84,19 +110,23 @@ function rotations(tones, penalty, tag, out, withOctave = false) {
   }
 }
 
-function rhShapes(chord, detail, lhHasRoot) {
-  const tones = rhTones(chord, detail, lhHasRoot);
+function rhShapes(chord, detail, lhHasRoot, bassInRH = false) {
+  const tones = rhTones(chord, detail, lhHasRoot, bassInRH);
   const shapes = [];
   rotations(tones, 0, 'close', shapes);
-  if (tones.length === 4) {
+  if (tones.length === 4 || (bassInRH && tones.length === 5)) {
     const no5 = tones.filter((t) => !(t.role === '5' && t.opt));
-    if (no5.length === 3) rotations(no5, 0.9, 'no5', shapes);
+    if (no5.length === tones.length - 1) rotations(no5, 0.9, 'no5', shapes);
     if (lhHasRoot) {
       const noR = tones.filter((t) => t.role !== 'R');
       if (noR.length === 3) rotations(noR, 0.8, 'rootless', shapes);
     }
   }
   if (tones.length <= 3) rotations(tones, 1.6, 'octave', shapes, true);
+  if (bassInRH) {
+    const biv = mod12(chord.bass - chord.root);
+    return shapes.filter((sh) => sh.bottomIv === biv);
+  }
   return shapes;
 }
 
@@ -187,12 +217,13 @@ export function movement(a, b) {
 
 // ---------------------------------------------------------------- candidates
 
-function rhCandidates(chord, P, lhHasRoot) {
+function rhCandidates(chord, P, style) {
   const out = [];
   const root = chord.root;
   const lo = P.rhTarget - 19;
   const hi = P.rhTarget + 15;
-  for (const shape of rhShapes(chord, P.detail, lhHasRoot)) {
+  const { lhHasRoot, bassInRH } = handRoles(chord, style);
+  for (const shape of rhShapes(chord, P.detail, lhHasRoot, bassInRH)) {
     const pc = mod12(root + shape.bottomIv);
     for (let bottom = pc; bottom <= 100; bottom += 12) {
       if (bottom < lo || bottom > hi) continue;
@@ -222,10 +253,14 @@ let setCounter = 0;
 
 function buildSet(chord, P, pin) {
   const style = pin.lhStyle || P.lhStyle;
-  const lhHasRoot = style !== 'none' && chord.bass === null;
-  let rhs = pin.rh
-    ? [{ notes: pin.rh, shape: pin.rhShape || { penalty: 0, tag: 'pinned', sig: 'pinned', bottomRole: '' }, cost: 0 }]
-    : rhCandidates(chord, P, lhHasRoot);
+  const { lhHasRoot, bassInRH } = handRoles(chord, style);
+  // an edited right hand only stands if the chord stays complete with the current left hand
+  let pinRh = pin.rh;
+  if (pinRh && !lhHasRoot && !pinRh.some((m) => mod12(m) === chord.root)) pinRh = null;
+  if (pinRh && bassInRH && mod12(Math.min(...pinRh)) !== chord.bass) pinRh = null;
+  let rhs = pinRh
+    ? [{ notes: pinRh, shape: pin.rhShape || { penalty: 0, tag: 'pinned', sig: 'pinned', bottomRole: '' }, cost: 0 }]
+    : rhCandidates(chord, P, style);
   let lhs = pin.lh ? [{ notes: pin.lh, style: pin.lhStyle || 'pinned', cost: 0 }] : lhCandidates(chord, P, style);
   const cands = [];
   const tryBuild = (lhList) => {
@@ -356,12 +391,11 @@ const neighbour = (solution, i, dir) => {
 export function rhAlternatives(chord, opts, solution, i, lhStyle) {
   const P = params(opts);
   const style = lhStyle || P.lhStyle;
-  const lhHasRoot = style !== 'none' && chord.bass === null;
   const prev = neighbour(solution, i, -1);
   const next = neighbour(solution, i, 1);
   const cur = solution[i];
   const lh = cur ? cur.lh : [];
-  const scored = rhCandidates(chord, P, lhHasRoot).map((c) => {
+  const scored = rhCandidates(chord, P, style).map((c) => {
     const g = gapCost(c.notes, lh);
     const ctx =
       c.cost +
@@ -383,10 +417,10 @@ export function rhAlternatives(chord, opts, solution, i, lhStyle) {
 export function rhLadder(chord, opts, current, lhStyle) {
   const P = params({ ...opts, rhShift: 0 });
   const style = lhStyle || P.lhStyle;
-  const lhHasRoot = style !== 'none' && chord.bass === null;
+  const { lhHasRoot, bassInRH } = handRoles(chord, style);
   const tag = current && current.shape ? current.shape.tag : 'close';
   const all = [];
-  for (const shape of rhShapes(chord, P.detail, lhHasRoot)) {
+  for (const shape of rhShapes(chord, P.detail, lhHasRoot, bassInRH)) {
     if (shape.tag !== 'close' && shape.tag !== tag) continue;
     const pc = mod12(chord.root + shape.bottomIv);
     for (let b = pc; b <= 96; b += 12) {
@@ -415,28 +449,40 @@ export function lhAlternatives(chord, opts, solution, i) {
   });
 }
 
+const TONE_NAME = {
+  R: 'root', 3: '3rd', b3: '3rd', 2: '2nd', 4: '4th', 5: '5th', b5: '♭5th', '#5': '♯5th', 6: '6th',
+  7: '7th', maj7: '7th', bb7: '7th', 9: '9th', b9: '♭9th', '#9': '♯9th', 11: '11th', '#11': '♯11th',
+  13: '13th', b13: '♭13th', bass: 'bass note',
+};
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+
+function inversion(role, short) {
+  if (role === 'R') return short ? 'Root' : 'Root position';
+  if (THIRDS.includes(role)) return short ? '1st inv' : '1st inversion';
+  if (['5', 'b5', '#5'].includes(role)) return short ? '2nd inv' : '2nd inversion';
+  if (['7', 'maj7', 'bb7', '6'].includes(role)) return short ? '3rd inv' : '3rd inversion';
+  const t = cap(TONE_NAME[role] || role);
+  return short ? `${t} low` : `${t} at the bottom`;
+}
+
+/** Long description of a right-hand shape (toasts). */
 export function shapeLabel(shape) {
   if (!shape || shape.tag === 'pinned') return 'Custom';
-  const r = shape.bottomRole;
-  let inv;
-  if (r === 'R') inv = 'Root position';
-  else if (['3', 'b3', '2', '4'].includes(r)) inv = '1st inversion';
-  else if (['5', 'b5', '#5'].includes(r)) inv = '2nd inversion';
-  else if (['7', 'maj7', 'bb7', '6'].includes(r)) inv = '3rd inversion';
-  else inv = r + ' in bass';
+  const low = TONE_NAME[shape.bottomRole] || shape.bottomRole;
+  if (shape.tag === 'rootless') return `Root in left hand, ${low} at the bottom`;
+  const inv = inversion(shape.bottomRole, false);
   if (shape.tag === 'no5') return inv + ', no 5th';
-  if (shape.tag === 'rootless') return 'Rootless, ' + r + ' low';
   if (shape.tag === 'octave') return inv + ' + octave';
   return inv;
 }
 
+/** Short label for pills and editor cards. */
 export function shapeShort(shape) {
   if (!shape || shape.tag === 'pinned') return 'Custom';
-  const r = shape.bottomRole;
-  let inv = r === 'R' ? 'Root' : ['3', 'b3', '2', '4'].includes(r) ? '1st inv' : ['5', 'b5', '#5'].includes(r) ? '2nd inv' : '3rd inv';
-  if (shape.tag === 'rootless') inv = 'Rootless';
-  if (shape.tag === 'no5') inv += ' · no 5th';
-  if (shape.tag === 'octave') inv += ' · 8ve';
+  if (shape.tag === 'rootless') return 'Root in left hand';
+  const inv = inversion(shape.bottomRole, true);
+  if (shape.tag === 'no5') return inv + ' · no 5th';
+  if (shape.tag === 'octave') return inv + ' · 8ve';
   return inv;
 }
 

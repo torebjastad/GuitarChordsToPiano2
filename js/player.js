@@ -1,5 +1,5 @@
 // The practice screen.
-import { parseChord, transposeChordName, noteName, noteLabel, prettyChord } from './music.js';
+import { parseChord, transposeChordName, noteName, noteLabel, prettyChord, spellChord, spellingMap, mod12, octaveOf } from './music.js';
 import { parseSong } from './parser.js';
 import { solve, rhAlternatives, lhAlternatives, rhLadder, shapeLabel, shapeShort, LH_STYLES, movement } from './voicing.js';
 import { keyboardSVG, overviewSVG, miniSVG, whiteIndex, windowFor } from './keyboard.js';
@@ -48,6 +48,17 @@ export function mountPlayer(root, song, app) {
   }
 
   const durOf = (i) => song.edits.dur[i] ?? song.prefs.beatsPerChord;
+
+  // note names spelled for the chord they belong to (E♯ in C♯7, B♭ in Gm7)
+  const spellCache = new Map();
+  const nameIn = (i, m) => {
+    const ev = S.events[i];
+    if (!ev || !ev.chord) return pretty(noteName(m));
+    let map = spellCache.get(ev.name);
+    if (!map) spellCache.set(ev.name, (map = spellingMap(ev.chord)));
+    return map.get(mod12(m)) || pretty(noteName(m, ev.chord.flat));
+  };
+  const labelIn = (i, m) => nameIn(i, m) + octaveOf(m);
 
   function timing() {
     S.starts = [];
@@ -252,11 +263,10 @@ export function mountPlayer(root, song, app) {
     const notes = sol ? sol[hand] : [];
     const fingers = sol ? (hand === 'rh' ? sol.fingersR : sol.fingersL) : [];
     const nextNotes = settings.ghosts && nsol ? nsol[hand] : [];
-    const flat = ev && ev.chord ? ev.chord.flat : false;
     const on = notes.map((m, k) => ({
       midi: m,
       finger: fingers[k],
-      label: settings.noteNames ? pretty(noteName(m, flat)) : '',
+      label: settings.noteNames ? nameIn(S.idx, m) : '',
     }));
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.innerHTML = keyboardSVG({
@@ -292,6 +302,19 @@ export function mountPlayer(root, song, app) {
 
   // ------------------------------------------------------------ stage
 
+  /** The chord's notes; any the voicing leaves out (an optional 5th, or a 7th in Simple mode) are struck through. */
+  function tonesHTML(chord, sol) {
+    if (!chord) return '';
+    const sounding = new Set([...sol.lh, ...sol.rh].map(mod12));
+    const tones = spellChord(chord);
+    const out = tones.map((t) => {
+      const played = sounding.has(t.pc);
+      const why = t.role === 'bass' ? 'bass note' : played ? '' : 'left out of this voicing';
+      return `<b class="${played ? '' : 'omit'}${t.role === 'bass' ? ' bass' : ''}"${why ? ` title="${why}"` : ''}>${esc(t.name)}</b>`;
+    });
+    return `<span class="tones" aria-label="Notes: ${esc(tones.map((t) => t.name).join(' '))}">${out.join('')}</span>`;
+  }
+
   function renderStage(opts = {}) {
     const i = S.idx;
     const ev = S.events[i];
@@ -300,14 +323,14 @@ export function mountPlayer(root, song, app) {
     // meta: inversion + what to hold from the previous chord
     const meta = [];
     if (sol) {
+      meta.push(tonesHTML(ev.chord, sol));
       meta.push(`<span class="pill">${esc(shapeShort(sol.shape))}</span>`);
       const pi = prevChordIndex(i);
       if (pi != null) {
         const prev = S.solution[pi];
         const held = sol.rh.filter((m) => prev.rh.includes(m));
-        const flat = ev.chord ? ev.chord.flat : false;
         if (held.length === sol.rh.length && held.length === prev.rh.length) meta.push('<span class="hold">same hand shape</span>');
-        else if (held.length) meta.push(`<span class="hold">keep ${held.map((m) => pretty(noteName(m, flat))).join(' ')}</span>`);
+        else if (held.length) meta.push(`<span class="hold">keep ${held.map((m) => nameIn(i, m)).join(' ')}</span>`);
         else meta.push(`<span class="hold move">move hand</span>`);
       }
       if (hasEdit(i)) meta.push(`<span class="edited-tag">${icon('pin')}edited</span>`);
@@ -640,7 +663,7 @@ export function mountPlayer(root, song, app) {
   });
 
   const onKey = (e) => {
-    if (anySheetOpen() || e.target.closest('input, textarea, select')) return;
+    if (anySheetOpen() || e.target.closest?.('input, textarea, select')) return;
     const k = e.key;
     if (k === ' ' || k === 'Enter') {
       e.preventDefault();
@@ -752,7 +775,7 @@ export function mountPlayer(root, song, app) {
       } else if (steps) {
         const sol = S.solution[S.idx];
         const i = S.idx;
-        const label = hand === 'rh' ? `${shapeLabel(sol.shape)} · ${noteLabel(sol.rh[0])}` : `Bass ${noteLabel(sol.lh[0] ?? 0)}`;
+        const label = hand === 'rh' ? `${shapeLabel(sol.shape)} · ${labelIn(i, sol.rh[0])}` : `Bass ${labelIn(i, sol.lh[0] ?? 0)}`;
         const s = snap;
         toast(label, { action: 'Undo', onAction: () => restore(i, s) });
         if (settings.playChords) playEvent(S.idx);
@@ -839,7 +862,7 @@ export function mountPlayer(root, song, app) {
           return `<button class="vcard${sel}" data-k="${k}">
             <svg viewBox="0 0 150 46" preserveAspectRatio="none">${miniSVG({ width: 150, height: 46, w0, n, rh: c.notes })}</svg>
             <span class="vl">${esc(shapeShort(c.shape))}${k === 0 ? '<span class="best">best</span>' : ''}</span>
-            <span class="vm">${esc(c.notes.map((m) => pretty(noteName(m, ev.chord.flat))).join(' '))}${moveTxt ? ` · ${moveTxt}` : ''}</span>
+            <span class="vm">${esc(c.notes.map((m) => nameIn(i, m)).join(' '))}${moveTxt ? ` · ${moveTxt}` : ''}</span>
           </button>`;
         })
         .join('');
@@ -850,12 +873,12 @@ export function mountPlayer(root, song, app) {
         .join('');
       const d = durOf(i);
       const durChips = [1, 2, 3, 4, 6, 8].map((b) => `<button class="chip${b === d ? ' on' : ''}" data-dur="${b}">${b}</button>`).join('');
-      const rhLabel = noteLabel(sol.rh[0], ev.chord.flat).replace('#', '♯').replace(/([A-G])b/, '$1♭');
-      const lhLabel = sol.lh.length ? noteLabel(sol.lh[0], ev.chord.flat).replace('#', '♯').replace(/([A-G])b/, '$1♭') : '—';
+      const rhLabel = labelIn(i, sol.rh[0]);
+      const lhLabel = sol.lh.length ? labelIn(i, sol.lh[0]) : '—';
       sh.body.innerHTML = `
         <div class="ed-head">
           <div class="ed-chord">${chordHTML(ev.name)}</div>
-          <div class="ed-ctx">${esc(sectionName)}${sectionName ? ' · ' : ''}chord ${i + 1} of ${S.events.length}</div>
+          <div class="ed-ctx">${esc(sectionName)}${sectionName ? ' · ' : ''}chord ${i + 1} of ${S.events.length}<div class="ed-tones">${tonesHTML(ev.chord, sol)}</div></div>
         </div>
         ${
           same > 1
@@ -1143,6 +1166,7 @@ export function mountPlayer(root, song, app) {
   }
 
   function setTranspose(t) {
+    spellCache.clear();
     t = clamp(t, -11, 11);
     let d = t - (song.prefs.transpose || 0);
     if (!d) return;

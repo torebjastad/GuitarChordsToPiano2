@@ -2153,3 +2153,31 @@ code {
     z-index: 100;
   }
 }
+
+/* the chord's notes under its name; struck through when the voicing leaves one out */
+.tones {
+  display: inline-flex;
+  gap: 0.42em;
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--text);
+  letter-spacing: 0.01em;
+  margin-right: 2px;
+}
+.tones b {
+  font-weight: inherit;
+}
+.tones b.omit {
+  color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.tones b.bass {
+  color: var(--lh);
+}
+.ed-tones {
+  margin-top: 4px;
+}
+.ed-tones .tones {
+  font-size: 14px;
+}

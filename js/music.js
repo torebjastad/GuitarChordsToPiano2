@@ -9,10 +9,10 @@ const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 const MAJOR_ROOT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 const MINOR_ROOT = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
 const BASS_SHARP = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
-const LETTER = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const LETTER = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11, H: 11 }; // H = B (German/Nordic)
 
 export function pitchClass(name) {
-  const m = /^([A-Ga-g])([#b♯♭]*)$/.exec(name.trim());
+  const m = /^([A-Ha-h])([#b♯♭]*)$/.exec(name.trim());
   if (!m) return null;
   let pc = LETTER[m[1].toUpperCase()];
   for (const a of m[2]) pc += a === '#' || a === '♯' ? 1 : -1;
@@ -201,11 +201,11 @@ function parseQuality(input, strict) {
 export function parseChord(raw, { strict = false } = {}) {
   if (!raw) return null;
   const text = raw.trim().replace(/♯/g, '#').replace(/♭/g, 'b');
-  const m = /^([A-G])(#|b)?(.*)$/.exec(text);
+  const m = /^([A-H])(#|b)?(.*)$/.exec(text);
   if (!m) return null;
   let rest = m[3];
   let bassName = null;
-  const sl = /^(.*?)\/([A-G](?:#|b)?)$/.exec(rest);
+  const sl = /^(.*?)\/([A-H](?:#|b)?)$/.exec(rest);
   if (sl) {
     rest = sl[1];
     bassName = sl[2];
@@ -257,7 +257,7 @@ export function transposeChordName(name, semis) {
 
 /** Split a chord symbol into display parts: root, accidental, quality, bass. */
 export function chordParts(name) {
-  const m = /^([A-G])(#|b|♯|♭)?(.*?)(?:\/([A-G])(#|b|♯|♭)?)?$/.exec(name || '');
+  const m = /^([A-H])(#|b|♯|♭)?(.*?)(?:\/([A-H])(#|b|♯|♭)?)?$/.exec(name || '');
   if (!m) return { root: name || '', acc: '', quality: '', bass: '', bassAcc: '' };
   const glyph = (a) => (a === '#' || a === '♯' ? '♯' : a ? '♭' : '');
   return { root: m[1], acc: glyph(m[2]), quality: m[3] || '', bass: m[4] || '', bassAcc: glyph(m[5]) };
@@ -267,6 +267,47 @@ export function chordParts(name) {
 export function prettyChord(name) {
   const p = chordParts(name);
   return p.root + p.acc + p.quality + (p.bass ? '/' + p.bass + p.bassAcc : '');
+}
+
+// Scale degree (0 = root letter) of each chord-tone role, for letter-correct spelling.
+const DEGREE = {
+  R: 0, 2: 1, 9: 1, b9: 1, '#9': 1, b3: 2, 3: 2, 4: 3, 11: 3, '#11': 3,
+  b5: 4, 5: 4, '#5': 4, 6: 5, 13: 5, b13: 5, bb7: 6, 7: 6, maj7: 6,
+};
+const LETTERS = 'CDEFGAB';
+const glyph = (n) => n.replace('#', '♯').replace(/([A-G])b/, '$1♭');
+
+function spellTone(chord, role, pc) {
+  const deg = DEGREE[role];
+  const rootLetter = chord.rootName[0] === 'H' ? 'B' : chord.rootName[0];
+  if (deg === undefined) return glyph(noteName(pc, chord.flat));
+  const letter = LETTERS[(LETTERS.indexOf(rootLetter) + deg) % 7];
+  let diff = mod12(pc - LETTER[letter]);
+  if (diff > 6) diff -= 12;
+  // avoid double sharps/flats (C°7 shows A, not B♭♭)
+  if (Math.abs(diff) > 1) return glyph(noteName(pc, chord.flat));
+  return letter + (diff === 1 ? '♯' : diff === -1 ? '♭' : '');
+}
+
+/**
+ * The chord's notes, spelled by letter (C♯7 → C♯ E♯ G♯ B), in chord-tone order,
+ * with the slash bass appended when it is not already a chord tone.
+ */
+export function spellChord(chord) {
+  if (!chord) return [];
+  const out = chord.tones.map((t) => {
+    const pc = mod12(chord.root + t.iv);
+    return { pc, role: t.role, opt: !!t.opt, name: spellTone(chord, t.role, pc) };
+  });
+  if (chord.bass !== null && !out.some((t) => t.pc === chord.bass)) {
+    out.push({ pc: chord.bass, role: 'bass', opt: false, name: glyph(chord.bassName.replace('H', 'B')) });
+  }
+  return out;
+}
+
+/** Map pitch class -> spelled name for this chord (falls back to sharps/flats). */
+export function spellingMap(chord) {
+  return new Map(spellChord(chord).map((t) => [t.pc, t.name]));
 }
 
 /** Roles shown under chord tones (for note labels). */
