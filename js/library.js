@@ -243,8 +243,7 @@ export function openImport(app, preset = '') {
       if (m.title) t.value = m.title;
       if (m.artist) a.value = m.artist;
     }
-    const capo = /capo[^\d
-]{0,16}?(\d{1,2})/i.exec(text); // "Capo 2", "Capo: 2", "Capo on 2nd fret"
+    const capo = /\bcapo\b[^\d\n]{0,16}?(\d{1,2})/i.exec(text); // "Capo 2", "Capo: 2", "Capo on 2nd fret"
     if (capo && q('[data-capo]').value === '0') q('[data-capo]').value = capo[1];
   });
   if (preset) goLink();

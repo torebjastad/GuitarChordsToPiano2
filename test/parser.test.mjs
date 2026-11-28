@@ -75,3 +75,13 @@ Tell you I&rsquo;ll set you apart &mdash; s&oslash;t[/tab]`;
   assert.equal(parseSong('[ch]C[/ch]\nCall 555 1234 now').events.length, 1);
   console.log('guitar-diagram and entity cleanup passed');
 }
+
+// transposing a whole song spells it in one key (capo 2 on A Sky Full of Stars: G♭ major / E♭ minor)
+{
+  const { transposeSong } = await import('../js/music.js');
+  assert.deepEqual(transposeSong(['C#m', 'A', 'E', 'G#m', 'B'], 2), ['Ebm', 'B', 'Gb', 'Bbm', 'Db']);
+  assert.deepEqual(transposeSong(['G', 'D', 'Em', 'C'], 1), ['Ab', 'Eb', 'Fm', 'Db']);
+  assert.deepEqual(transposeSong(['C', 'G/B', 'Am', 'F'], 2), ['D', 'A/C#', 'Bm', 'G']);
+  assert.deepEqual(transposeSong(['C', 'F'], 0), ['C', 'F']);
+  console.log('key-consistent transposition passed');
+}
