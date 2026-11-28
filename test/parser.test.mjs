@@ -51,3 +51,27 @@ if (process.argv[2]) {
   const s = parseSong(d.content);
   console.log({ title: d.title, artist: d.artist, capo: d.capo, key: d.key, events: s.events.length, sections: s.blocks.filter((b) => b.type === 'section').map((b) => b.name), notes: s.notes.length, uniqueChords: [...new Set(s.events.map((e) => e.name))] });
 }
+
+// guitar-only lines are dropped, HTML entities in lyrics decoded (Coldplay, The Scientist on UG)
+{
+  const sheet = `          EADGBe
+[ch]Bm7[/ch]       x20202
+[ch]G[/ch]         320003
+Dsus2/C#: x-4-0-2-3-0
+A/E (002220)
+
+[Intro]
+|[ch]Bm7[/ch]   |[ch]G[/ch]     | x2
+
+[Verse]
+[tab]              [ch]Dsus2[/ch]
+Tell you I&rsquo;ll set you apart &mdash; s&oslash;t[/tab]`;
+  const s = parseSong(sheet);
+  assert.deepEqual(s.events.map((e) => e.name), ['Bm7', 'G', 'Dsus2']);
+  const lyrics = s.blocks.filter((b) => b.type === 'line').map((b) => b.lyric).join('\n');
+  assert.ok(lyrics.includes('Tell you I’ll set you apart — søt'), lyrics);
+  assert.ok(!/x20202|EADGBe|002220/.test(JSON.stringify(s)), 'diagram lines dropped');
+  // a lyric with a number in it is still a lyric
+  assert.equal(parseSong('[ch]C[/ch]\nCall 555 1234 now').events.length, 1);
+  console.log('guitar-diagram and entity cleanup passed');
+}

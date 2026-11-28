@@ -3,7 +3,19 @@
 // small Node proxy in /lib (which returns the extracted JSON).
 import { detectTiming } from './meter.js';
 
-const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#039': "'" };
+// entities seen in Ultimate Guitar lyrics (they arrive encoded twice, so they survive into the text)
+const NAMED = {
+  quot: '"', amp: '&', lt: '<', gt: '>', apos: "'", nbsp: ' ', '#039': "'",
+  rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', sbquo: '‚', bdquo: '„', prime: '′', Prime: '″',
+  hellip: '…', mdash: '—', ndash: '–', minus: '−', middot: '·', bull: '•', laquo: '«', raquo: '»',
+  deg: '°', times: '×', copy: '©', reg: '®', trade: '™', shy: '', zwj: '', zwnj: '',
+  aelig: 'æ', AElig: 'Æ', oslash: 'ø', Oslash: 'Ø', aring: 'å', Aring: 'Å', szlig: 'ß',
+  auml: 'ä', Auml: 'Ä', ouml: 'ö', Ouml: 'Ö', uuml: 'ü', Uuml: 'Ü', euml: 'ë', iuml: 'ï',
+  aacute: 'á', Aacute: 'Á', eacute: 'é', Eacute: 'É', iacute: 'í', oacute: 'ó', Oacute: 'Ó', uacute: 'ú',
+  agrave: 'à', egrave: 'è', Egrave: 'È', igrave: 'ì', ograve: 'ò', ugrave: 'ù',
+  acirc: 'â', ecirc: 'ê', icirc: 'î', ocirc: 'ô', ucirc: 'û', atilde: 'ã', otilde: 'õ', ntilde: 'ñ', Ntilde: 'Ñ',
+  ccedil: 'ç', Ccedil: 'Ç', iexcl: '¡', iquest: '¿',
+};
 
 export function decodeEntities(s) {
   return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+|#039);/gi, (m, e) => {
@@ -11,7 +23,7 @@ export function decodeEntities(s) {
       const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(code) ? String.fromCodePoint(code) : m;
     }
-    const v = NAMED[e.toLowerCase()];
+    const v = NAMED[e] ?? NAMED[e.toLowerCase()];
     return v === undefined ? m : v;
   });
 }

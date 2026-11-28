@@ -3,6 +3,12 @@
 // plain "chords above lyrics" text, and ChordPro-style inline chords ("[Am]word").
 
 import { parseChord } from './music.js';
+import { decodeEntities } from './ug-extract.js';
+
+// guitar-only lines: a tuning header ("EADGBe", "E A D G B E", "Tuning: ...") and chord
+// diagrams ("Bm7  x20202", "G: 3-2-0-0-0-3", "A/E (002220)")
+const TUNING_RE = /^\s*(?:tuning\s*:.*|(?:[A-Ga-g][#b]?\s*){6})\s*$/i;
+const FINGERING_RE = /^\s*(\S+?)\s*[:=]?\s*\(?((?:[x0-9]{6})|(?:(?:[x0-9]|1[0-9])[\s\-.,]+){5}(?:[x0-9]|1[0-9]))\)?\s*$/i;
 
 const SECTION_RE =
   /^(intro|verse|chorus|pre[- ]?chorus|post[- ]?chorus|bridge|outro|interlude|instrumental|solo|refrain|coda|hook|break|breakdown|ending|tag|riff|link|middle ?8|fade|turnaround|vamp)(\s*\d+|\s+[a-z]|\s+[ivx]+)?$/i;
@@ -24,6 +30,12 @@ function classify(raw) {
   // "Chorus:" / "(Verse 2)" style headers
   m = /^\s*[([]?\s*([A-Za-z][A-Za-z0-9 '\-]{0,24}?)\s*[)\]]?\s*:?\s*(\(?x\d\)?)?\s*$/.exec(line);
   if (m && SECTION_RE.test(m[1].trim()) && trimmed.length <= 32) return { type: 'section', name: m[1].trim() };
+
+  // guitar-only: tuning headers and chord-diagram fingerings
+  const plain = line.replace(/\[\/?ch\]/g, '');
+  if (!line.includes('[ch]') && TUNING_RE.test(plain)) return { type: 'tab' };
+  const fm = FINGERING_RE.exec(plain);
+  if (fm && parseChord(cleanToken(fm[1]))) return { type: 'tab' };
 
   // Ultimate Guitar [ch] markup
   if (line.includes('[ch]')) {
@@ -120,7 +132,7 @@ function classify(raw) {
  * events: { name, block, pos, section }
  */
 export function parseSong(source) {
-  const src = String(source || '')
+  const src = decodeEntities(String(source || ''))
     .replace(/\r\n?/g, '\n')
     .replace(/\t/g, '    ')
     .replace(/ /g, ' ')
