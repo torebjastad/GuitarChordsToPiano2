@@ -35,6 +35,7 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 ## Changing voicings
 
 - **Tap a keyboard** to open the editor. There you can pick an inversion (cards are ranked by how well each one fits its neighbours), move either hand up or down an octave, change the left-hand pattern (root, octave, fifth, 5th + 8ve, none), and set how many beats the chord lasts. Changes can apply to **just this one**, to **this and later** chords with the same name, or to **every** one. Picking one of the wider options also copies the voicing this chord has right now onto the others (with Undo).
+- **Move the rest of the song too:** after you shift a hand up or down an octave in the editor, the message that appears offers "Rest of song too". Every later chord then moves to that octave for that hand (the app still picks each voicing), while earlier chords stay put. Do the same in the other direction to move them back, or tap Undo.
 - **Drag sideways on a keyboard** to slide the chord up or down through its inversions. You can undo from the toast that appears.
 - After every edit, the rest of the song is re-optimised around it, so the neighbouring chords still connect smoothly.
 - **Song settings** has transpose, simple triads vs. full chords, hand registers, a "stay centred ↔ move least" slider, finger numbers, note names, next-chord rings and theme.

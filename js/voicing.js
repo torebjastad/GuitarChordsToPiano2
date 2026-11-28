@@ -252,6 +252,10 @@ function lhCandidates(chord, P, style) {
 let setCounter = 0;
 
 function buildSet(chord, P, pin) {
+  // a register change from some point in the song on ("move the rest down an octave")
+  if (pin.reg && (pin.reg.rh || pin.reg.lh)) {
+    P = { ...P, rhTarget: P.rhTarget + (pin.reg.rh || 0), lhTarget: P.lhTarget + (pin.reg.lh || 0) };
+  }
   const style = pin.lhStyle || P.lhStyle;
   const { lhHasRoot, bassInRH } = handRoles(chord, style);
   // an edited right hand only stands if the chord stays complete with the current left hand
@@ -295,10 +299,14 @@ export function solve(events, opts = {}, pins = () => null) {
   const P = params(opts);
   const setCache = new Map();
   const transCache = new Map();
+  const breaks = new Set(); // chords where the register deliberately jumps: no movement cost into them
   const sets = events.map((ev, i) => {
     if (!ev.chord) return null;
     const pin = pins(i) || {};
-    const key = ev.name + '|' + (pin.rh ? pin.rh.join(',') : '') + '|' + (pin.lh ? pin.lh.join(',') : '') + '|' + (pin.lhStyle || '');
+    if (pin.regBreak) breaks.add(i);
+    const key =
+      ev.name + '|' + (pin.rh ? pin.rh.join(',') : '') + '|' + (pin.lh ? pin.lh.join(',') : '') + '|' + (pin.lhStyle || '') +
+      '|' + (pin.reg ? `${pin.reg.rh || 0},${pin.reg.lh || 0}` : '');
     let set = setCache.get(key);
     if (!set) {
       set = buildSet(ev.chord, P, pin);
@@ -336,6 +344,7 @@ export function solve(events, opts = {}, pins = () => null) {
   for (let k = 1; k < idx.length; k++) {
     const S = sets[idx[k]];
     const T = trans(prevSet, S);
+    const free = breaks.has(idx[k]);
     const nB = S.cands.length;
     const next = new Float64Array(nB);
     const bp = new Int32Array(nB);
@@ -343,7 +352,7 @@ export function solve(events, opts = {}, pins = () => null) {
       let best = Infinity;
       let arg = 0;
       for (let a = 0; a < score.length; a++) {
-        const v = score[a] + T[a * nB + b];
+        const v = score[a] + (free ? 0 : T[a * nB + b]);
         if (v < best) {
           best = v;
           arg = a;

@@ -74,17 +74,50 @@ export function mountPlayer(root, song, app) {
     S.total = b;
   }
 
+  /** Register offset in force at chord i: { rh, lh } semitones, set by "move the rest of the song". */
+  function regAt(i) {
+    const reg = song.edits.reg || {};
+    let best = -1;
+    for (const k of Object.keys(reg)) if (+k <= i && +k > best) best = +k;
+    return best < 0 ? { rh: 0, lh: 0 } : { rh: 0, lh: 0, ...reg[best] };
+  }
+
   function pinFor(i) {
     const e = S.events[i];
     const bn = song.edits.byName[e.orig] || {};
     const inst = song.edits.inst[i] || {};
+    const reg = regAt(i);
     const p = {
       rh: inst.rh || bn.rh,
       rhShape: inst.rh ? inst.rhShape : bn.rhShape,
       lh: inst.lh || bn.lh,
       lhStyle: inst.lhStyle || bn.lhStyle,
+      reg: reg.rh || reg.lh ? reg : undefined,
     };
-    return p.rh || p.lh || p.lhStyle ? p : null;
+    // the register changes here on purpose, so the solver shouldn't smooth the jump over
+    if (i > 0) {
+      const prev = regAt(i - 1);
+      if (prev.rh !== reg.rh || prev.lh !== reg.lh) p.regBreak = true;
+    }
+    return p.rh || p.lh || p.lhStyle || p.reg || p.regBreak ? p : null;
+  }
+
+  /** Move one hand of every chord from i on by `semis`, keeping their own edits in step. */
+  function shiftRest(i, hand, semis) {
+    const before = JSON.stringify(song.edits);
+    const reg = (song.edits.reg = song.edits.reg || {});
+    const cur = regAt(i);
+    for (const k of Object.keys(reg)) if (+k > i) reg[k] = { ...reg[k], [hand]: (reg[k][hand] || 0) + semis };
+    reg[i] = { ...cur, [hand]: (cur[hand] || 0) + semis };
+    for (const [k, inst] of Object.entries(song.edits.inst)) {
+      if (+k > i && inst[hand]) inst[hand] = inst[hand].map((m) => m + semis);
+    }
+    afterEdit(true);
+    S.editorRefresh?.();
+    toast(`Rest of the song: ${hand === 'rh' ? 'right' : 'left'} hand ${semis < 0 ? 'down' : 'up'} an octave`, {
+      action: 'Undo',
+      onAction: () => restoreEdits(before),
+    });
   }
 
   const hasEdit = (i) => {
@@ -1023,6 +1056,14 @@ export function mountPlayer(root, song, app) {
           applyPin(i, scope, { lh, lhStyle: sol.lhStyle });
         }
         if (settings.playChords) playEvent(i);
+        // offer to take the rest of the song along (a song can sit higher in one part than another)
+        if (i < S.events.length - 1) {
+          toast(`${hand === 'rh' ? 'Right' : 'Left'} hand ${d < 0 ? 'down' : 'up'} an octave`, {
+            action: 'Rest of song too',
+            onAction: () => shiftRest(i, hand, 12 * d),
+            ms: 7000,
+          });
+        }
       } else if (b.dataset.lh) {
         applyPin(i, scope, { lhStyle: b.dataset.lh, lh: undefined });
         computeAlts();
@@ -1219,7 +1260,7 @@ export function mountPlayer(root, song, app) {
           ${toggle('countIn', 'Count-in', 'One bar of clicks before Auto starts')}
         </div>
         <div class="set-group">
-          <button class="btn ghost wide" data-reset-all ${Object.keys(song.edits.inst).length || Object.keys(song.edits.byName).length || Object.keys(song.edits.dur).length ? '' : 'disabled'}>${icon('reset')}Reset all my voicing edits</button>
+          <button class="btn ghost wide" data-reset-all ${Object.keys(song.edits.inst).length || Object.keys(song.edits.byName).length || Object.keys(song.edits.dur).length || Object.keys(song.edits.reg || {}).length ? '' : 'disabled'}>${icon('reset')}Reset all my voicing edits</button>
           ${song.url ? `<a class="btn ghost wide" href="${esc(song.url)}" target="_blank" rel="noopener">${icon('link')}Open the original tab</a>` : ''}
         </div>
         <p class="credit">Piano sound: <a href="https://sfzinstruments.github.io/pianos/salamander" target="_blank" rel="noopener">Salamander Grand Piano</a> by Alexander Holm, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>, trimmed.</p>`;
