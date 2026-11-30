@@ -20,6 +20,11 @@ create table if not exists public.songs (
 -- the public API key alone can read or change nothing.
 alter table public.songs enable row level security;
 
+-- Let signed-in users reach the table through the Data API at all (the policies
+-- below then limit them to their own rows). Signed-out visitors get nothing.
+grant select, insert, update, delete on public.songs to authenticated;
+revoke all on public.songs from anon;
+
 drop policy if exists "read own songs" on public.songs;
 drop policy if exists "add own songs" on public.songs;
 drop policy if exists "change own songs" on public.songs;
