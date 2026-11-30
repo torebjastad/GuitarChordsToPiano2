@@ -103,16 +103,55 @@ export function mountPlayer(root, song, app) {
     return p.rh || p.lh || p.lhStyle || p.reg || p.regBreak ? p : null;
   }
 
-  /** Move one hand of every chord from i on by `semis`, keeping their own edits in step. */
+  /**
+   * Move one hand of chords a..b by `semis`. The register offset changes at a
+   * and is put back at b+1, so chords after the range stay where they were;
+   * the range's own edits (and chords set for every instance of their name)
+   * move along. skip: a chord whose own edit has already been moved.
+   */
+  function shiftRange(a, b, hand, semis, skip = -1) {
+    const reg = (song.edits.reg = song.edits.reg || {});
+    const n = S.events.length;
+    const after = b + 1 < n ? regAt(b + 1) : null;
+    const start = regAt(a);
+    for (const k of Object.keys(reg)) if (+k > a && +k <= b) reg[k] = { ...reg[k], [hand]: (reg[k][hand] || 0) + semis };
+    reg[a] = { ...start, [hand]: (start[hand] || 0) + semis };
+    if (after && !(b + 1 in reg)) reg[b + 1] = after;
+    for (let k = a; k <= b; k++) {
+      if (k === skip) continue;
+      const inst = song.edits.inst[k];
+      if (inst && inst[hand]) {
+        inst[hand] = inst[hand].map((m) => m + semis);
+        continue;
+      }
+      const bn = song.edits.byName[S.events[k].orig];
+      if (bn && bn[hand]) {
+        const own = { ...(inst || {}), [hand]: bn[hand].map((m) => m + semis) };
+        if (hand === 'rh') own.rhShape = bn.rhShape;
+        else own.lhStyle = bn.lhStyle;
+        song.edits.inst[k] = own;
+      }
+    }
+    tidyReg();
+  }
+
+  /** Drop register entries that don't change anything. */
+  function tidyReg() {
+    const reg = song.edits.reg;
+    if (!reg) return;
+    let prev = { rh: 0, lh: 0 };
+    for (const k of Object.keys(reg).map(Number).sort((x, y) => x - y)) {
+      const v = { rh: 0, lh: 0, ...reg[k] };
+      if (v.rh === prev.rh && v.lh === prev.lh) delete reg[k];
+      else prev = v;
+    }
+    if (!Object.keys(reg).length) delete song.edits.reg;
+  }
+
+  /** Move one hand of every chord from i on by `semis` (chord i's own edit has already moved). */
   function shiftRest(i, hand, semis) {
     const before = JSON.stringify(song.edits);
-    const reg = (song.edits.reg = song.edits.reg || {});
-    const cur = regAt(i);
-    for (const k of Object.keys(reg)) if (+k > i) reg[k] = { ...reg[k], [hand]: (reg[k][hand] || 0) + semis };
-    reg[i] = { ...cur, [hand]: (cur[hand] || 0) + semis };
-    for (const [k, inst] of Object.entries(song.edits.inst)) {
-      if (+k > i && inst[hand]) inst[hand] = inst[hand].map((m) => m + semis);
-    }
+    shiftRange(i, S.events.length - 1, hand, semis, i);
     afterEdit(true);
     S.editorRefresh?.();
     toast(`Rest of the song: ${hand === 'rh' ? 'right' : 'left'} hand ${semis < 0 ? 'down' : 'up'} an octave`, {
@@ -452,6 +491,12 @@ export function mountPlayer(root, song, app) {
   }, { passive: true });
 
   els.lyrics.addEventListener('click', (e) => {
+    const part = e.target.closest('.sec-edit');
+    if (part) {
+      e.stopPropagation();
+      openPart(+part.dataset.part);
+      return;
+    }
     const seg = e.target.closest('.seg[data-ev]');
     const sec = e.target.closest('.sec[data-jump]');
     const target = seg ? +seg.dataset.ev : sec ? +sec.dataset.jump : null;
@@ -1097,6 +1142,122 @@ export function mountPlayer(root, song, app) {
         buildLane();
         afterEdit(false);
         computeAlts();
+      } else if (b.hasAttribute('data-done')) {
+        sh.close();
+        return;
+      }
+      render();
+    });
+  }
+
+  // ------------------------------------------------------------ part sheet
+
+  /** Change whole parts of the song at once: octave per hand, or back to the suggested voicings. */
+  function openPart(sectionBlock) {
+    // the song's parts, in order, with their chords; chords before the first heading form a part too
+    const parts = [];
+    S.events.forEach((e, i) => {
+      let p = parts[parts.length - 1];
+      if (!p || p.block !== e.section) {
+        const b = S.parsed.blocks[e.section];
+        p = { block: e.section, name: b && b.type === 'section' ? b.name : 'Start', events: [] };
+        parts.push(p);
+      }
+      p.events.push(i);
+    });
+    const tapped = Math.max(0, parts.findIndex((p) => p.block === sectionBlock));
+    const chosen = new Set([tapped]);
+    const sh = openSheet({ title: 'Change parts', className: 'part-sheet' });
+
+    const selected = () => [...chosen].sort((x, y) => x - y).flatMap((k) => parts[k].events);
+    const runs = () => {
+      const out = [];
+      for (const i of selected()) {
+        const r = out[out.length - 1];
+        if (r && i === r[1] + 1) r[1] = i;
+        else out.push([i, i]);
+      }
+      return out;
+    };
+    const regLabel = (hand) => {
+      const vals = new Set(selected().map((i) => regAt(i)[hand]));
+      if (vals.size !== 1) return 'mixed';
+      const o = [...vals][0] / 12;
+      return o === 0 ? 'as suggested' : `${o > 0 ? '+' : '−'}${Math.abs(o)} octave${Math.abs(o) > 1 ? 's' : ''}`;
+    };
+
+    const render = () => {
+      const n = selected().length;
+      const none = n ? '' : 'disabled';
+      sh.body.innerHTML = `
+        <p class="part-lead">Choose the parts to change. Tap more parts to include them.</p>
+        <div class="chips part-chips">${parts
+          .map((p, k) => `<button class="chip${chosen.has(k) ? ' on' : ''}" data-k="${k}">${esc(p.name)} <i>${p.events.length}</i></button>`)
+          .join('')}</div>
+        <div class="part-links">
+          <button class="text-btn" data-sel="rest">From ${esc(parts[tapped].name)} to the end</button>
+          <button class="text-btn" data-sel="all">Whole song</button>
+          <button class="text-btn" data-sel="none" ${none}>Clear</button>
+        </div>
+        <p class="part-count">${n ? `${n} chord${n > 1 ? 's' : ''} selected` : 'Nothing selected'}</p>
+        <section class="ed-sec">
+          <div class="ed-row"><h3><span class="hand-dot rh"></span>Right hand</h3>
+            <div class="stepper" data-hand="rh"><button data-oct="-1" aria-label="Right hand an octave down" ${none}>${icon('minus')}</button><span>${n ? regLabel('rh') : '—'}</span><button data-oct="1" aria-label="Right hand an octave up" ${none}>${icon('plus')}</button></div>
+          </div>
+          <div class="ed-row"><h3><span class="hand-dot lh"></span>Left hand</h3>
+            <div class="stepper" data-hand="lh"><button data-oct="-1" aria-label="Left hand an octave down" ${none}>${icon('minus')}</button><span>${n ? regLabel('lh') : '—'}</span><button data-oct="1" aria-label="Left hand an octave up" ${none}>${icon('plus')}</button></div>
+          </div>
+        </section>
+        <div class="ed-foot">
+          <button class="btn ghost" data-reset ${none}>${icon('reset')}Reset these parts</button>
+          <button class="btn primary" data-done>Done</button>
+        </div>`;
+    };
+    render();
+
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled) return;
+      if (b.dataset.k != null) {
+        const k = +b.dataset.k;
+        if (chosen.has(k)) chosen.delete(k);
+        else chosen.add(k);
+      } else if (b.dataset.sel) {
+        chosen.clear();
+        if (b.dataset.sel === 'all') parts.forEach((_, k) => chosen.add(k));
+        if (b.dataset.sel === 'rest') parts.forEach((_, k) => k >= tapped && chosen.add(k));
+      } else if (b.dataset.oct) {
+        const hand = b.closest('.stepper').dataset.hand;
+        const semis = 12 * +b.dataset.oct;
+        const before = JSON.stringify(song.edits);
+        for (const [a, z] of runs()) shiftRange(a, z, hand, semis);
+        afterEdit(true);
+        if (settings.playChords) playEvent(S.idx);
+        toast(`${hand === 'rh' ? 'Right' : 'Left'} hand ${semis < 0 ? 'down' : 'up'} an octave in ${selected().length} chords`, {
+          action: 'Undo',
+          onAction: () => {
+            restoreEdits(before);
+            render();
+          },
+        });
+      } else if (b.hasAttribute('data-reset')) {
+        const before = JSON.stringify(song.edits);
+        const reg = (song.edits.reg = song.edits.reg || {});
+        for (const [a, z] of runs()) {
+          const after = z + 1 < S.events.length ? regAt(z + 1) : null;
+          for (const k of Object.keys(reg)) if (+k >= a && +k <= z) delete reg[k];
+          reg[a] = { rh: 0, lh: 0 };
+          if (after && !(z + 1 in reg)) reg[z + 1] = after;
+          for (let k = a; k <= z; k++) {
+            delete song.edits.inst[k];
+            delete song.edits.dur[k];
+          }
+        }
+        tidyReg();
+        timing();
+        buildLane();
+        afterEdit(true);
+        toast('Those parts are back to the suggested voicings', { action: 'Undo', onAction: () => (restoreEdits(before), render()) });
       } else if (b.hasAttribute('data-done')) {
         sh.close();
         return;

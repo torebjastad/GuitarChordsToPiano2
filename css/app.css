@@ -1037,6 +1037,27 @@ code {
 .sec {
   margin: 18px 0 6px;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sec-edit {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border-radius: 8px;
+  color: var(--brass);
+  opacity: 0.75;
+}
+.sec-edit .ico {
+  width: 16px;
+  height: 16px;
+}
+.sec-edit:hover,
+.sec-edit:focus-visible {
+  opacity: 1;
+  background: var(--surface-2);
 }
 .sec span {
   font-size: 11px;
@@ -2319,4 +2340,31 @@ code {
     color: #b83a22;
     box-shadow: inset 0 0 0 1.5px rgba(184, 58, 34, 0.45);
   }
+}
+
+/* ------------------------------------------------------------ part sheet */
+.part-sheet .sheet-body {
+  display: grid;
+  gap: 10px;
+}
+.part-lead,
+.part-count {
+  margin: 0 2px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.part-count {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.part-chips .chip i {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.6;
+  margin-left: 3px;
+}
+.part-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }

@@ -2,6 +2,7 @@
 // lines wrap at word boundaries (never inside a word), and every chord is a
 // tap target.
 import { chordHTML, esc } from './ui.js';
+import { icon } from './icons.js';
 
 const V = 'aeiouyæøåäöüéèêáàíóúAEIOUYÆØÅÄÖÜÉÈÊÁÀÍÓÚ';
 const VOWEL = new RegExp(`[${V}]`);
@@ -92,7 +93,8 @@ export function renderLyrics(el, parsed, names, flags) {
   parsed.blocks.forEach((b, bi) => {
     if (b.type === 'section') {
       const first = parsed.events.findIndex((e) => e.section === bi);
-      html.push(`<div class="sec"${first >= 0 ? ` data-jump="${first}"` : ''}><span>${esc(b.name)}</span></div>`);
+      const edit = first >= 0 ? `<button class="sec-edit" data-part="${bi}" aria-label="Change the ${esc(b.name)} part">${icon('sliders')}</button>` : '';
+      html.push(`<div class="sec"${first >= 0 ? ` data-jump="${first}"` : ''}><span>${esc(b.name)}</span>${edit}</div>`);
     } else if (b.type === 'gap') {
       html.push('<div class="gap"></div>');
     } else {
