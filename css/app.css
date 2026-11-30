@@ -2604,3 +2604,21 @@ code {
 .pub-add {
   min-width: 74px;
 }
+
+.share-btn {
+  position: relative;
+}
+.share-btn i {
+  position: absolute;
+  right: 7px;
+  top: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3fae6a;
+  border: 1.5px solid var(--bg);
+  display: none;
+}
+.share-btn.shared i {
+  display: block;
+}

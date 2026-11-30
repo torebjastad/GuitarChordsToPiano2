@@ -199,6 +199,7 @@ export function mountPlayer(root, song, app) {
     <header class="p-head">
       <button class="icon-btn" data-act="back" aria-label="Back to songs">${icon('back')}</button>
       <div class="p-title"><div class="t"></div><div class="a"></div></div>
+      ${cloudConfigured() ? `<button class="icon-btn share-btn" data-act="share" aria-label="Share to public library">${icon('share')}<i></i></button>` : ''}
       <button class="icon-btn" data-act="settings" aria-label="Song settings">${icon('sliders')}</button>
     </header>
     <div class="overview" aria-hidden="true"><svg></svg></div>
@@ -272,6 +273,7 @@ export function mountPlayer(root, song, app) {
     if (song.capo && t === song.capo) bits.push(`Capo ${song.capo} applied`);
     else if (t) bits.push(`Transposed ${t > 0 ? '+' : ''}${t}`);
     els.artist.textContent = bits.join(' · ');
+    root.querySelector('.share-btn')?.classList.toggle('shared', !!song.publicId);
     els.tempo.textContent = song.prefs.bpm;
     els.tempoUnit.textContent = song.prefs.meter && song.prefs.meter !== '4/4' ? song.prefs.meter : 'bpm';
     els.metro.setAttribute('aria-pressed', settings.metronome ? 'true' : 'false');
@@ -765,6 +767,7 @@ export function mountPlayer(root, song, app) {
     if (!b) return;
     if (b.dataset.act === 'back') app.back();
     if (b.dataset.act === 'settings') openSettings();
+    if (b.dataset.act === 'share') openShare();
   });
 
   root.querySelector('.chord-row').addEventListener('click', (e) => {
@@ -1478,6 +1481,94 @@ export function mountPlayer(root, song, app) {
 
   // ------------------------------------------------------------ settings sheet
 
+  // ------------------------------------------------------------ sharing (Song settings and the share button)
+
+  let sharing = false;
+  function shareHTML(heading = true) {
+    if (!cloudConfigured()) return '';
+    const head = `<div class="set-group">${heading ? '<h3>Public library</h3>' : ''}`;
+    if (!currentUser()) return `${head}<p class="set-note">Sign in (the cloud button in your song list) to share this arrangement with others.</p></div>`;
+    if (!song.url) {
+      return `${head}<p class="set-note">Only songs imported from an Ultimate Guitar link can be shared: the library keeps your arrangement and the link, not the lyrics.</p></div>`;
+    }
+    return `${head}
+      <p class="set-note">${
+        song.publicId
+          ? 'Shared. After changing the arrangement, update it so others get your latest version.'
+          : 'Share how you play this song: your settings, voicings and octaves, and the link to the tab. The lyrics stay on Ultimate Guitar.'
+      }</p>
+      <label class="field"><span>Shown as</span><input data-arranger maxlength="40" value="${esc(settings.arranger || '')}" placeholder="Your name"></label>
+      <label class="field"><span>Note for others (optional)</span><input data-pnote maxlength="280" value="${esc(song.publicNote || '')}" placeholder="e.g. Verses an octave down, simple left hand"></label>
+      <button class="btn primary wide" data-publish ${sharing ? 'disabled' : ''}>${sharing ? '<span class="spinner"></span>Sharing…' : song.publicId ? 'Update my shared version' : 'Share to public library'}</button>
+      ${song.publicId ? '<button class="btn ghost wide" data-unpublish>Remove from public library</button>' : ''}
+    </div>`;
+  }
+
+  function shareChange(e) {
+    if (e.target.matches('[data-pnote]')) {
+      song.publicNote = e.target.value.trim();
+      app.touch(song);
+    } else if (e.target.matches('[data-arranger]')) {
+      settings.arranger = e.target.value.trim();
+      app.saveSettings();
+    }
+  }
+
+  function shareClick(b, sh, rerender) {
+    if (b.hasAttribute('data-publish')) {
+      const name = sh.body.querySelector('[data-arranger]').value.trim();
+      if (!name) {
+        toast('Add the name to show with your arrangement first');
+        sh.body.querySelector('[data-arranger]').focus();
+        return;
+      }
+      settings.arranger = name;
+      app.saveSettings();
+      song.publicNote = sh.body.querySelector('[data-pnote]').value.trim();
+      sharing = true;
+      rerender();
+      publish(song, name, song.publicNote)
+        .then((id) => {
+          const updated = !!song.publicId;
+          song.publicId = id;
+          app.touch(song);
+          renderHeader();
+          toast(updated ? 'Your shared version is updated' : 'Shared. Others can now add it from the Public library.');
+        })
+        .catch((err) => toast(err.code === 'DUPLICATE' ? err.message : `Couldn't share it: ${err.message}`, { ms: 4500 }))
+        .finally(() => {
+          sharing = false;
+          rerender();
+        });
+    } else if (b.hasAttribute('data-unpublish')) {
+      confirmDialog('Remove this arrangement from the public library? People who already added it keep their copy.', 'Remove').then(async (ok) => {
+        if (!ok) return;
+        try {
+          await unpublish(song.publicId);
+          delete song.publicId;
+          app.touch(song);
+          renderHeader();
+          toast('Removed from the public library');
+        } catch (err) {
+          toast(`Couldn't remove it: ${err.message}`);
+        }
+        rerender();
+      });
+    }
+  }
+
+  /** The share button in the top bar: just the sharing controls. */
+  function openShare() {
+    const sh = openSheet({ title: song.publicId ? 'Shared to public library' : 'Share to public library', className: 'settings share-sheet' });
+    const render = () => (sh.body.innerHTML = shareHTML(false));
+    render();
+    sh.body.addEventListener('change', shareChange);
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (b && !b.disabled) shareClick(b, sh, render);
+    });
+  }
+
   function openSettings() {
     const sh = openSheet({ title: 'Song settings', className: 'settings' });
     const render = () => {
@@ -1546,28 +1637,6 @@ export function mountPlayer(root, song, app) {
         ${song.fromArranger ? `<p class="set-note">From the public library, arranged by ${esc(song.fromArranger)}.</p>` : ''}`;
     }
 
-    // ---- sharing to the public library
-    let sharing = false;
-    function shareHTML() {
-      if (!cloudConfigured()) return '';
-      const head = '<div class="set-group"><h3>Public library</h3>';
-      if (!currentUser()) return `${head}<p class="set-note">Sign in (the cloud button in your song list) to share this arrangement with others.</p></div>`;
-      if (!song.url) {
-        return `${head}<p class="set-note">Only songs imported from an Ultimate Guitar link can be shared: the library keeps your arrangement and the link, not the lyrics.</p></div>`;
-      }
-      return `${head}
-        <p class="set-note">${
-          song.publicId
-            ? 'Shared. After changing the arrangement, update it so others get your latest version.'
-            : 'Share how you play this song: your settings, voicings and octaves, and the link to the tab. The lyrics stay on Ultimate Guitar.'
-        }</p>
-        <label class="field"><span>Shown as</span><input data-arranger maxlength="40" value="${esc(settings.arranger || '')}" placeholder="Your name"></label>
-        <label class="field"><span>Note for others (optional)</span><input data-pnote maxlength="280" value="${esc(song.publicNote || '')}" placeholder="e.g. Verses an octave down, simple left hand"></label>
-        <button class="btn primary wide" data-publish ${sharing ? 'disabled' : ''}>${sharing ? '<span class="spinner"></span>Sharing…' : song.publicId ? 'Update my shared version' : 'Share to public library'}</button>
-        ${song.publicId ? '<button class="btn ghost wide" data-unpublish>Remove from public library</button>' : ''}
-      </div>`;
-    }
-
     render();
 
     sh.body.addEventListener('change', (e) => {
@@ -1575,13 +1644,7 @@ export function mountPlayer(root, song, app) {
         song.versionName = e.target.value.trim();
         app.touch(song);
         renderHeader();
-      } else if (e.target.matches('[data-pnote]')) {
-        song.publicNote = e.target.value.trim();
-        app.touch(song);
-      } else if (e.target.matches('[data-arranger]')) {
-        settings.arranger = e.target.value.trim();
-        app.saveSettings();
-      }
+      } else shareChange(e);
     });
 
     const revoice = () => {
@@ -1644,44 +1707,8 @@ export function mountPlayer(root, song, app) {
         app.open(copy.id);
         toast(`Saved as ${copy.versionName}. Rename it in Song settings.`);
         return;
-      } else if (b.hasAttribute('data-publish')) {
-        const name = sh.body.querySelector('[data-arranger]').value.trim();
-        if (!name) {
-          toast('Add the name to show with your arrangement first');
-          sh.body.querySelector('[data-arranger]').focus();
-          return;
-        }
-        settings.arranger = name;
-        app.saveSettings();
-        song.publicNote = sh.body.querySelector('[data-pnote]').value.trim();
-        sharing = true;
-        render();
-        publish(song, name, song.publicNote)
-          .then((id) => {
-            const updated = !!song.publicId;
-            song.publicId = id;
-            app.touch(song);
-            toast(updated ? 'Your shared version is updated' : 'Shared. Others can now add it from the Public library.');
-          })
-          .catch((err) => toast(err.code === 'DUPLICATE' ? err.message : `Couldn't share it: ${err.message}`, { ms: 4500 }))
-          .finally(() => {
-            sharing = false;
-            render();
-          });
-        return;
-      } else if (b.hasAttribute('data-unpublish')) {
-        confirmDialog('Remove this arrangement from the public library? People who already added it keep their copy.', 'Remove').then(async (ok) => {
-          if (!ok) return;
-          try {
-            await unpublish(song.publicId);
-            delete song.publicId;
-            app.touch(song);
-            toast('Removed from the public library');
-          } catch (err) {
-            toast(`Couldn't remove it: ${err.message}`);
-          }
-          render();
-        });
+      } else if (b.hasAttribute('data-publish') || b.hasAttribute('data-unpublish')) {
+        shareClick(b, sh, render);
         return;
       } else if (b.hasAttribute('data-reset-all')) {
         song.edits = { inst: {}, byName: {}, dur: {} };
