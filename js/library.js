@@ -6,7 +6,8 @@ import { transposeSong } from './music.js';
 import { importFromUrl, bookmarklet, findUrl } from './importer.js';
 import { newSong } from './store.js';
 import { openAccount, cloudBadge } from './account.js';
-import { onCloudChange } from './cloud.js';
+import { onCloudChange, cloudConfigured, currentUser } from './cloud.js';
+import { songKey, listPublic, groupBySong, getArrangement, fitEdits, countUse } from './public.js';
 import { heroArt } from './art.js';
 
 const summaryCache = new Map();
@@ -28,14 +29,14 @@ function summary(song) {
 export function mountLibrary(root, app) {
   let editing = false;
 
-  const row = (s) => {
+  const row = (s, version = '') => {
     const sum = summary(s);
     const meta = [s.artist, `${sum.count} chord${sum.count === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     return `<li class="song-row" data-id="${esc(s.id)}">
       <button class="swipe-del" data-del="${esc(s.id)}" tabindex="-1" aria-label="Delete ${esc(s.title)}">${icon('trash')}<span>Delete</span></button>
       <div class="row-main">
       <button class="song-open" data-open="${esc(s.id)}">
-        <span class="song-t">${esc(s.title)}</span>
+        <span class="song-t">${esc(s.title)}${version ? ` <span class="song-v">${esc(version)}</span>` : ''}</span>
         <span class="song-a">${esc(meta)}</span>
         <span class="song-ch">${sum.chords
           .slice(0, 6)
@@ -47,8 +48,31 @@ export function mountLibrary(root, app) {
     </li>`;
   };
 
+  // your songs, with versions of one song kept together (most recently used song first)
+  const grouped = () => {
+    const groups = new Map();
+    for (const s of app.songs) {
+      const k = songKey(s.artist, s.title);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(s);
+    }
+    const out = [];
+    [...groups.values()]
+      .sort((a, b) => Math.max(...b.map((s) => s.opened || 0)) - Math.max(...a.map((s) => s.opened || 0)))
+      .forEach((g) => {
+        g.sort((a, b) => (a.created || 0) - (b.created || 0));
+        g.forEach((s, k) => out.push({ s, version: s.versionName || (g.length > 1 ? `Version ${k + 1}` : '') }));
+      });
+    return out;
+  };
+
+  let tab = 'mine';
+  const pub = { query: '', rows: null, error: '', loading: false };
+  let searchTimer = 0;
+
   const render = () => {
-    const songs = app.songs.slice().sort((a, b) => (b.opened || 0) - (a.opened || 0));
+    const songs = app.songs;
+    const showTabs = cloudConfigured();
     root.innerHTML = `
     <div class="lib">
       <header class="lib-head">
@@ -64,16 +88,129 @@ export function mountLibrary(root, app) {
         <p>Bring a chord sheet from Ultimate Guitar. Legato picks piano voicings that keep your fingers close from one chord to the next, then lets you practise along, chord by chord or in time.</p>
       </section>
       <section class="songs">
-        <div class="songs-head"><h2>Your songs</h2>${songs.length ? `<span>${songs.length}</span>` : ''}</div>
         ${
-          songs.length
-            ? `<ul class="song-list">${songs.map(row).join('')}</ul>`
-            : `<div class="lib-empty"><p>No songs yet.</p><button class="btn ghost" data-act="demo">${icon('keys')}Try the demo song</button></div>`
+          showTabs
+            ? `<div class="lib-tabs" role="tablist"><button role="tab" data-tab="mine" class="${tab === 'mine' ? 'on' : ''}">Your songs${songs.length ? ` <span>${songs.length}</span>` : ''}</button><button role="tab" data-tab="public" class="${tab === 'public' ? 'on' : ''}">Public library</button></div>`
+            : `<div class="songs-head"><h2>Your songs</h2>${songs.length ? `<span>${songs.length}</span>` : ''}</div>`
+        }
+        ${
+          tab === 'public' && showTabs
+            ? `<div class="pub"><input class="pub-search" type="search" placeholder="Search songs or artists" value="${esc(pub.query)}" aria-label="Search the public library"><div class="pub-results"></div></div>`
+            : songs.length
+              ? `<ul class="song-list">${grouped().map((x) => row(x.s, x.version)).join('')}</ul>`
+              : `<div class="lib-empty"><p>No songs yet.</p><button class="btn ghost" data-act="demo">${icon('keys')}Try the demo song</button></div>`
         }
       </section>
       <div class="lib-foot"><button class="btn primary big" data-act="add">${icon('plus')}<span>Add a song</span></button></div>
     </div>`;
+    if (tab === 'public' && showTabs) renderPublic();
   };
+
+  // ---- public library pane
+  const ago = (iso) => {
+    const d = (Date.now() - new Date(iso).getTime()) / 86400000;
+    return d < 1 ? 'today' : d < 2 ? 'yesterday' : d < 30 ? `${Math.floor(d)} days ago` : new Date(iso).toLocaleDateString();
+  };
+  const summaryOf = (p = {}) =>
+    [
+      p.transpose ? `${p.transpose > 0 ? '+' : ''}${p.transpose} semitone${Math.abs(p.transpose) > 1 ? 's' : ''}` : '',
+      p.meter && p.meter !== '4/4' ? p.meter : '',
+      p.bpm ? `${p.bpm} bpm` : '',
+      p.voicing && p.voicing.detail === 'simple' ? 'simple chords' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+  async function loadPublic() {
+    if (!currentUser()) return renderPublic();
+    pub.loading = true;
+    pub.error = '';
+    renderPublic();
+    try {
+      pub.rows = await listPublic(pub.query);
+    } catch (e) {
+      pub.error = e.message;
+    }
+    pub.loading = false;
+    renderPublic();
+  }
+
+  function renderPublic() {
+    const box = root.querySelector('.pub-results');
+    if (!box) return;
+    if (!currentUser()) {
+      box.innerHTML = `<div class="lib-empty"><p>Sign in to see arrangements others have shared, and to share yours.</p><button class="btn ghost" data-act="account">${icon('cloud')}Sign in</button></div>`;
+      return;
+    }
+    if (pub.loading && !pub.rows) {
+      box.innerHTML = '<p class="pub-msg"><span class="spinner"></span>Loading…</p>';
+      return;
+    }
+    if (pub.error) {
+      box.innerHTML = `<p class="pub-msg err">Couldn't load the library: ${esc(pub.error)}</p>`;
+      return;
+    }
+    const groups = groupBySong(pub.rows || []);
+    if (!groups.length) {
+      box.innerHTML = `<p class="pub-msg">${pub.query ? 'Nothing matches that search.' : 'Nothing shared yet. Share one of your songs from its Song settings.'}</p>`;
+      return;
+    }
+    const me = currentUser().id;
+    const mine = new Set(app.songs.map((s) => s.fromPublic).filter(Boolean));
+    box.innerHTML = groups
+      .map(
+        (g) => `<div class="pub-song">
+          <div class="pub-head"><b>${esc(g.title)}</b><span>${esc(g.artist)}${g.artist ? ' · ' : ''}${g.versions.length} version${g.versions.length > 1 ? 's' : ''}${
+            g.tabs.size > 1 ? ` on ${g.tabs.size} different tabs` : ''
+          }</span></div>
+          <ul>${g.versions
+            .map(
+              (v) => `<li class="pub-v">
+                <div class="pub-info">
+                  <b>${esc(v.arranger)}${v.owner === me ? ' <em>you</em>' : ''}</b>
+                  <small>${esc([summaryOf(v.prefs), `${v.uses} added`, ago(v.updated_at)].filter(Boolean).join(' · '))}</small>
+                  ${v.note ? `<p>${esc(v.note)}</p>` : ''}
+                  ${g.tabs.size > 1 && v.tab_id ? `<small class="pub-tab">Ultimate Guitar tab ${esc(v.tab_id)}</small>` : ''}
+                </div>
+                <button class="btn ${mine.has(v.id) ? 'ghost' : 'primary'} pub-add" data-add="${esc(v.id)}" ${mine.has(v.id) ? 'disabled' : ''}>${mine.has(v.id) ? 'Added' : 'Add'}</button>
+              </li>`,
+            )
+            .join('')}</ul>
+        </div>`,
+      )
+      .join('');
+  }
+
+  /** Take a shared arrangement: fetch the tab from Ultimate Guitar and lay the arrangement over it. */
+  async function addArrangement(id, btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>';
+    try {
+      const arr = await getArrangement(id);
+      const data = await importFromUrl(arr.source_url, app.settings);
+      const fit = fitEdits(arr, data.content);
+      const song = newSong({ ...data, source: 'ug' });
+      const p = arr.prefs || {};
+      song.prefs = { ...song.prefs, ...p, mode: song.prefs.mode, voicing: { ...song.prefs.voicing, ...(p.voicing || {}) } };
+      song.edits = { ...song.edits, ...fit.edits };
+      song.versionName = `Arranged by ${arr.arranger}`;
+      song.fromPublic = arr.id;
+      song.fromArranger = arr.arranger;
+      app.addSong(song);
+      countUse(arr.id);
+      toast(
+        fit.changed
+          ? `Added. The tab has changed since it was arranged${fit.dropped ? `, so ${fit.dropped} chord edit${fit.dropped > 1 ? 's' : ''} didn't fit` : ''}.`
+          : `Added ${song.title}, arranged by ${arr.arranger}`,
+        { ms: 4500 },
+      );
+      app.open(song.id);
+    } catch (e) {
+      toast(`Couldn't add it: ${e.message}`);
+      btn.disabled = false;
+      btn.textContent = 'Add';
+    }
+  }
 
   // ---- swipe a song left to reveal Delete (touch screens; a mouse drag works too)
   const REVEAL = 92;
@@ -162,13 +299,31 @@ export function mountLibrary(root, app) {
     } else if (b.dataset.act === 'add') openImport(app);
     else if (b.dataset.act === 'demo') app.addDemo();
     else if (b.dataset.act === 'account') openAccount();
+    else if (b.dataset.tab) {
+      tab = b.dataset.tab;
+      render();
+      if (tab === 'public') loadPublic();
+    } else if (b.dataset.add) addArrangement(b.dataset.add, b);
+  });
+
+  root.addEventListener('input', (e) => {
+    if (!e.target.matches('.pub-search')) return;
+    pub.query = e.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadPublic, 300);
   });
 
   render();
   // keep the sync dot current
+  let wasUser = !!currentUser();
   const off = onCloudChange(() => {
     const btn = root.querySelector('.cloud-btn');
     if (btn) btn.dataset.state = cloudBadge();
+    // signing in or out changes what the public tab can show
+    if (!!currentUser() !== wasUser) {
+      wasUser = !!currentUser();
+      if (tab === 'public') loadPublic();
+    }
   });
   return { destroy: off, render };
 }

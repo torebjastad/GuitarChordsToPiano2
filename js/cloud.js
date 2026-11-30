@@ -60,7 +60,7 @@ export const currentUser = () => (session ? session.user : null);
 
 class CloudError extends Error {}
 
-async function call(path, { method = 'GET', body, auth = true, headers = {} } = {}) {
+export async function call(path, { method = 'GET', body, auth = true, headers = {} } = {}) {
   const h = { apikey: SUPABASE_KEY, ...headers };
   if (body !== undefined) h['Content-Type'] = 'application/json';
   if (auth) {

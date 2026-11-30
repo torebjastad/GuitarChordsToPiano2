@@ -62,6 +62,16 @@ Setting it up on your own copy:
 5. Copy the Project URL and the publishable (anon) key from **Project Settings → API Keys** into `js/config.js`.
 6. Optional: enable **Google** under **Authentication → Sign In / Providers** (it needs an OAuth client from Google Cloud) and set `SUPABASE_GOOGLE = true`.
 
+## Versions and the public library
+
+- **Your own versions:** Song settings → Version lets you name a version (Simple, Low key…) or save a copy as a new version to take in another direction. In the song list, versions of one song sit together, each with its name.
+- **Sharing:** signed in, Song settings → Public library shares how you play a song: your settings, voicings, octaves, timing and the link to the Ultimate Guitar tab. Lyrics are never stored; whoever adds it gets the text from Ultimate Guitar. You choose the name shown with it; your email is never shown. Share again after changes to update your version, or remove it.
+- **Browsing:** the Public library tab in the song list searches everything shared, grouped by song. Each version shows who arranged it, its key change, time signature and tempo, how many people added it, and, when versions are built on different Ultimate Guitar tabs of the song, which tab.
+- **Duplicates:** versions of one song are recognised however the title is written (`If I Ain't Got You`, `If I Aint Got You (Live)` and `the`/`feat.` variants all group together). An arrangement identical to one already shared (same tab, same settings and edits, compared by a SHA-256 fingerprint) is refused by the database itself, and re-sharing your own song updates your version instead of adding another.
+- **Adding:** the tab is fetched from Ultimate Guitar and the arrangement laid over it. Per-chord edits are kept only where the chord at that position is still the same, in case the tab was changed since.
+
+The database side is in `supabase/public.sql` (run it after `schema.sql`): a table everyone signed in can read and only its arranger can change, plus a function that counts adds.
+
 ## The piano sound
 
 The piano is a real grand: the [Salamander Grand Piano](https://sfzinstruments.github.io/pianos/salamander) (a Yamaha C5 recorded by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), as the MP3 set published by Tone.js. There are 30 recordings in `samples/piano/`, one every three semitones, so any note is at most a semitone from its recording. `js/audio.js` loads the ones a song needs when you open it, trims the encoder's lead-in silence so a chord's notes land together, and keeps the first five seconds. The service worker caches them for offline use.
@@ -98,6 +108,8 @@ js/library.js, importer.js   song list, import sheet, bookmarklet
 js/store.js                  saving songs, edits and settings
 js/cloud.js, account.js      sign-in and sync through Supabase, and its sheet
 supabase/schema.sql          database table and security rules for sync
+supabase/public.sql          public library table and rules
+js/public.js                 sharing, browsing and adding arrangements
 samples/piano/               Salamander Grand Piano recordings (CC BY 3.0)
 js/piano.js, piano-worker.js physical piano model (fallback), rendered off the main thread
 js/audio.js                  playback, dampers, room, metronome, lookahead clock

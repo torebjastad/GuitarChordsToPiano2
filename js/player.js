@@ -5,7 +5,10 @@ import { solve, rhAlternatives, lhAlternatives, rhLadder, shapeLabel, shapeShort
 import { keyboardSVG, overviewSVG, miniSVG, whiteIndex, windowFor } from './keyboard.js';
 import { renderLyrics } from './lyrics.js';
 import { icon } from './icons.js';
-import { chordHTML, esc, clamp, openSheet, toast, holdRepeat, anySheetOpen } from './ui.js';
+import { chordHTML, esc, clamp, openSheet, toast, holdRepeat, anySheetOpen, confirmDialog } from './ui.js';
+import { newSong } from './store.js';
+import { cloudConfigured, currentUser } from './cloud.js';
+import { songKey, publish, unpublish } from './public.js';
 import { audio, Clock } from './audio.js';
 import { METERS, meterOf } from './meter.js';
 import { importFromUrl } from './importer.js';
@@ -264,6 +267,7 @@ export function mountPlayer(root, song, app) {
     els.title.textContent = song.title;
     const bits = [];
     if (song.artist) bits.push(song.artist);
+    if (song.versionName) bits.push(song.versionName);
     const t = song.prefs.transpose || 0;
     if (song.capo && t === song.capo) bits.push(`Capo ${song.capo} applied`);
     else if (t) bits.push(`Transposed ${t > 0 ? '+' : ''}${t}`);
@@ -1520,6 +1524,10 @@ export function mountPlayer(root, song, app) {
           ${toggle('countIn', 'Count-in', 'One bar of clicks before Auto starts')}
         </div>
         <div class="set-group">
+          ${versionHTML()}
+        </div>
+        ${shareHTML()}
+        <div class="set-group">
           <button class="btn ghost wide" data-reset-all ${Object.keys(song.edits.inst).length || Object.keys(song.edits.byName).length || Object.keys(song.edits.dur).length || Object.keys(song.edits.reg || {}).length ? '' : 'disabled'}>${icon('reset')}Reset all my voicing edits</button>
           ${song.url ? `<a class="btn ghost wide" href="${esc(song.url)}" target="_blank" rel="noopener">${icon('link')}Open the original tab</a>` : ''}
         </div>
@@ -1527,7 +1535,54 @@ export function mountPlayer(root, song, app) {
     };
     const toggle = (key, label, hint) =>
       `<label class="set-row toggle"><div><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</div><input type="checkbox" data-set="${key}" ${settings[key] ? 'checked' : ''}><i></i></label>`;
+
+    // ---- versions of this song in your library
+    const versionsOfSong = () => app.songs.filter((s) => songKey(s.artist, s.title) === songKey(song.artist, song.title));
+    function versionHTML() {
+      const n = versionsOfSong().length;
+      return `<h3>Version</h3>
+        <label class="field"><span>Name of this version${n > 1 ? ` (you have ${n})` : ''}</span><input data-vname maxlength="40" value="${esc(song.versionName || '')}" placeholder="e.g. Simple, Low key, With intro"></label>
+        <button class="btn ghost wide" data-dup>${icon('copy')}Save a copy as a new version</button>
+        ${song.fromArranger ? `<p class="set-note">From the public library, arranged by ${esc(song.fromArranger)}.</p>` : ''}`;
+    }
+
+    // ---- sharing to the public library
+    let sharing = false;
+    function shareHTML() {
+      if (!cloudConfigured()) return '';
+      const head = '<div class="set-group"><h3>Public library</h3>';
+      if (!currentUser()) return `${head}<p class="set-note">Sign in (the cloud button in your song list) to share this arrangement with others.</p></div>`;
+      if (!song.url) {
+        return `${head}<p class="set-note">Only songs imported from an Ultimate Guitar link can be shared: the library keeps your arrangement and the link, not the lyrics.</p></div>`;
+      }
+      return `${head}
+        <p class="set-note">${
+          song.publicId
+            ? 'Shared. After changing the arrangement, update it so others get your latest version.'
+            : 'Share how you play this song: your settings, voicings and octaves, and the link to the tab. The lyrics stay on Ultimate Guitar.'
+        }</p>
+        <label class="field"><span>Shown as</span><input data-arranger maxlength="40" value="${esc(settings.arranger || '')}" placeholder="Your name"></label>
+        <label class="field"><span>Note for others (optional)</span><input data-pnote maxlength="280" value="${esc(song.publicNote || '')}" placeholder="e.g. Verses an octave down, simple left hand"></label>
+        <button class="btn primary wide" data-publish ${sharing ? 'disabled' : ''}>${sharing ? '<span class="spinner"></span>Sharing…' : song.publicId ? 'Update my shared version' : 'Share to public library'}</button>
+        ${song.publicId ? '<button class="btn ghost wide" data-unpublish>Remove from public library</button>' : ''}
+      </div>`;
+    }
+
     render();
+
+    sh.body.addEventListener('change', (e) => {
+      if (e.target.matches('[data-vname]')) {
+        song.versionName = e.target.value.trim();
+        app.touch(song);
+        renderHeader();
+      } else if (e.target.matches('[data-pnote]')) {
+        song.publicNote = e.target.value.trim();
+        app.touch(song);
+      } else if (e.target.matches('[data-arranger]')) {
+        settings.arranger = e.target.value.trim();
+        app.saveSettings();
+      }
+    });
 
     const revoice = () => {
       app.touch(song);
@@ -1572,6 +1627,62 @@ export function mountPlayer(root, song, app) {
         settings.theme = b.dataset.theme;
         app.saveSettings();
         app.applyTheme();
+      } else if (b.hasAttribute('data-dup')) {
+        // a copy with everything you've done so far, to take in another direction
+        const versions = versionsOfSong();
+        if (!song.versionName) {
+          song.versionName = 'Version 1';
+          app.touch(song);
+        }
+        const copy = newSong({ title: song.title, artist: song.artist, content: song.content, capo: song.capo, key: song.key, url: song.url, source: song.source });
+        copy.prefs = structuredClone(song.prefs);
+        copy.edits = structuredClone(song.edits);
+        copy.timing = song.timing;
+        copy.versionName = `Version ${versions.length + 1}`;
+        app.addSong(copy);
+        sh.close();
+        app.open(copy.id);
+        toast(`Saved as ${copy.versionName}. Rename it in Song settings.`);
+        return;
+      } else if (b.hasAttribute('data-publish')) {
+        const name = sh.body.querySelector('[data-arranger]').value.trim();
+        if (!name) {
+          toast('Add the name to show with your arrangement first');
+          sh.body.querySelector('[data-arranger]').focus();
+          return;
+        }
+        settings.arranger = name;
+        app.saveSettings();
+        song.publicNote = sh.body.querySelector('[data-pnote]').value.trim();
+        sharing = true;
+        render();
+        publish(song, name, song.publicNote)
+          .then((id) => {
+            const updated = !!song.publicId;
+            song.publicId = id;
+            app.touch(song);
+            toast(updated ? 'Your shared version is updated' : 'Shared. Others can now add it from the Public library.');
+          })
+          .catch((err) => toast(err.code === 'DUPLICATE' ? err.message : `Couldn't share it: ${err.message}`, { ms: 4500 }))
+          .finally(() => {
+            sharing = false;
+            render();
+          });
+        return;
+      } else if (b.hasAttribute('data-unpublish')) {
+        confirmDialog('Remove this arrangement from the public library? People who already added it keep their copy.', 'Remove').then(async (ok) => {
+          if (!ok) return;
+          try {
+            await unpublish(song.publicId);
+            delete song.publicId;
+            app.touch(song);
+            toast('Removed from the public library');
+          } catch (err) {
+            toast(`Couldn't remove it: ${err.message}`);
+          }
+          render();
+        });
+        return;
       } else if (b.hasAttribute('data-reset-all')) {
         song.edits = { inst: {}, byName: {}, dur: {} };
         timing();
