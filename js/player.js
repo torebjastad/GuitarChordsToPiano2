@@ -735,11 +735,30 @@ export function mountPlayer(root, song, app) {
     return bpm;
   }
 
+  // Rhythm taps: Next, Previous and the Next card act when the finger lands
+  // (pointerdown), not when it lifts (click), so tapping along with a song feels
+  // immediate. The click that follows is then ignored; keyboard Enter/Space still
+  // arrive as clicks on their own.
+  let tapAt = 0;
+  const isRhythmTap = (act) => act === 'next' || act === 'prev' || act === 'next-card' || (act === 'main' && song.prefs.mode === 'step');
+  const onTapDown = (e) => {
+    if (!e.isPrimary || e.button > 0) return;
+    const b = e.target.closest('button[data-act]');
+    if (!b || !isRhythmTap(b.dataset.act)) return;
+    tapAt = performance.now();
+    audio.ensure();
+    go(S.idx + (b.dataset.act === 'prev' ? -1 : 1), { sound: true });
+  };
+  const tappedAlready = (act) => isRhythmTap(act) && performance.now() - tapAt < 900;
+  root.querySelector('.transport').addEventListener('pointerdown', onTapDown);
+  root.querySelector('.chord-row').addEventListener('pointerdown', onTapDown);
+
   root.querySelector('.transport').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.mode) return setMode(b.dataset.mode);
     const act = b.dataset.act;
+    if (tappedAlready(act)) return;
     if (act === 'prev') go(S.idx - 1, { sound: true });
     else if (act === 'next') go(S.idx + 1, { sound: true });
     else if (act === 'main') mainAction();
@@ -774,7 +793,7 @@ export function mountPlayer(root, song, app) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.act === 'edit') openEditor('rh');
-    if (b.dataset.act === 'next-card') {
+    if (b.dataset.act === 'next-card' && !tappedAlready('next-card')) {
       audio.ensure();
       go(S.idx + 1, { sound: true });
     }

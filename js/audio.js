@@ -416,7 +416,10 @@ class AudioEngine {
   /** Play a chord the way a pianist would: the top note sings a little, the bass is firm, inner notes are softer, and fingers land a few milliseconds apart. */
   chord(notes, t, dur = 1.6) {
     if (!this.ensure()) return;
-    const start = t == null ? this.ctx.currentTime + 0.015 : t;
+    // played live (a tap): start right now, fingers nearly together; scheduled: humanise a little more
+    const live = t == null;
+    const start = live ? this.ctx.currentTime : t;
+    const spread = live ? 0.003 : 0.008;
     const sorted = [...new Set(notes)].sort((a, b) => a - b);
     const top = sorted.length - 1;
     // the hands leave the previous chord as this one lands (keys played again are
@@ -427,7 +430,7 @@ class AudioEngine {
     sorted.forEach((m, k) => {
       const accent = k === top ? 0.08 : k === 0 ? 0.04 : -0.03;
       const vel = 0.6 + accent + (Math.random() - 0.5) * 0.05;
-      this.key(m, start + Math.random() * 0.008, dur, vel);
+      this.key(m, start + Math.random() * spread, dur, vel);
     });
   }
 
