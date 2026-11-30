@@ -11,7 +11,7 @@ export const IMPORT_SERVER = '';
 // Project Settings → API → Project URL, and the "anon" / publishable key. The key
 // is meant to be public; what protects each person's songs are the Row Level
 // Security rules in supabase/schema.sql. Leave empty to turn sync off.
-export const SUPABASE_URL = '';
-export const SUPABASE_KEY = '';
+export const SUPABASE_URL = 'https://xinpvtkocoazdwoukziz.supabase.co';
+export const SUPABASE_KEY = 'sb_publishable_Fe7U4eSUUickiYXamcTgTw_cppdhKu0';
 // true once Google is enabled under Authentication → Sign In / Providers
 export const SUPABASE_GOOGLE = false;
