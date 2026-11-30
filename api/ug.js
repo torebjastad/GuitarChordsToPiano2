@@ -1,11 +1,12 @@
 // Serverless version of the import endpoint (Vercel picks up /api/*.js automatically).
-import { fetchUG } from '../lib/ug-fetch.js';
+import { fetchUG, searchUG } from '../lib/ug-fetch.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  const url = new URL(req.url, 'http://localhost').searchParams.get('url');
+  const params = new URL(req.url, 'http://localhost').searchParams;
   try {
-    const data = await fetchUG(url);
+    // ?q=song name searches Ultimate Guitar; ?url= fetches one tab
+    const data = params.has('q') ? { results: await searchUG(params.get('q')) } : await fetchUG(params.get('url'));
     res.setHeader('Cache-Control', 's-maxage=3600, stale-while-revalidate=86400');
     res.status(200).json(data);
   } catch (e) {

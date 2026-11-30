@@ -3,7 +3,7 @@ import { icon, mark } from './icons.js';
 import { esc, openSheet, toast, confirmDialog, chordHTML } from './ui.js';
 import { parseSong, guessMeta } from './parser.js';
 import { transposeSong } from './music.js';
-import { importFromUrl, bookmarklet, findUrl } from './importer.js';
+import { importFromUrl, bookmarklet, findUrl, searchUG } from './importer.js';
 import { newSong } from './store.js';
 import { openAccount, cloudBadge } from './account.js';
 import { onCloudChange, cloudConfigured, currentUser } from './cloud.js';
@@ -87,6 +87,7 @@ export function mountLibrary(root, app) {
         <h1>Guitar chords,<br><em>re-voiced for two hands.</em></h1>
         <p>Bring a chord sheet from Ultimate Guitar. Legato picks piano voicings that keep your fingers close from one chord to the next, then lets you practise along, chord by chord or in time.</p>
       </section>
+      ${signinCard()}
       <section class="songs">
         ${
           showTabs
@@ -105,6 +106,45 @@ export function mountLibrary(root, app) {
     </div>`;
     if (tab === 'public' && showTabs) renderPublic();
   };
+
+  // ---- inviting people to sign in: a welcome screen once, then a card in the list
+  const CARD_PAUSE = 14 * 86400000;
+  const wantsSignin = () => cloudConfigured() && !currentUser();
+  function signinCard() {
+    const h = app.settings.hints || {};
+    if (!wantsSignin() || (h.signinCard && Date.now() - h.signinCard < CARD_PAUSE)) return '';
+    return `<section class="signin-card">
+      <div class="sc-icon">${icon('cloud')}</div>
+      <div class="sc-text"><b>Keep your songs on all your devices</b><span>Sign in with your email to sync your songs and edits, and to share arrangements in the public library.</span></div>
+      <div class="sc-actions"><button class="btn primary" data-act="account">Sign in</button><button class="text-btn" data-act="card-later">Later</button></div>
+    </section>`;
+  }
+
+  function maybeWelcome() {
+    const h = (app.settings.hints = app.settings.hints || {});
+    if (!wantsSignin() || h.welcome) return;
+    h.welcome = Date.now();
+    app.saveSettings();
+    const sh = openSheet({ title: '', className: 'welcome' });
+    sh.body.innerHTML = `
+      <div class="wl-mark">${mark(52)}</div>
+      <h2 class="wl-title">Welcome to Legato</h2>
+      <p class="wl-lead">Guitar chord sheets, re-voiced for piano. Bring a song from Ultimate Guitar and practise it with both hands.</p>
+      <ul class="wl-points">
+        <li>${icon('cloud')}<div><b>Your songs everywhere</b><span>Sign in once and your songs and voicing edits follow you to your phone, tablet and computer.</span></div></li>
+        <li>${icon('share')}<div><b>Arrangements from others</b><span>Add versions other players have shared, and share your own.</span></div></li>
+        <li>${icon('keys')}<div><b>No password</b><span>We email you a 6-digit code. Signing in is free.</span></div></li>
+      </ul>
+      <button class="btn primary wide big" data-wl="signin">Sign in with email</button>
+      <button class="btn ghost wide" data-wl="later">Not now, just try it</button>
+      <p class="wl-note">You can sign in any time from the cloud button at the top.</p>`;
+    sh.body.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-wl]');
+      if (!b) return;
+      sh.close();
+      if (b.dataset.wl === 'signin') setTimeout(openAccount, 280);
+    });
+  }
 
   // ---- public library pane
   const ago = (iso) => {
@@ -299,12 +339,19 @@ export function mountLibrary(root, app) {
     } else if (b.dataset.act === 'add') openImport(app);
     else if (b.dataset.act === 'demo') app.addDemo();
     else if (b.dataset.act === 'account') openAccount();
+    else if (b.dataset.act === 'card-later') {
+      app.settings.hints = { ...(app.settings.hints || {}), signinCard: Date.now() };
+      app.saveSettings();
+      render();
+    }
     else if (b.dataset.tab) {
       tab = b.dataset.tab;
       render();
       if (tab === 'public') loadPublic();
     } else if (b.dataset.add) addArrangement(b.dataset.add, b);
   });
+
+  setTimeout(maybeWelcome, 450);
 
   root.addEventListener('input', (e) => {
     if (!e.target.matches('.pub-search')) return;
@@ -322,6 +369,8 @@ export function mountLibrary(root, app) {
     // signing in or out changes what the public tab can show
     if (!!currentUser() !== wasUser) {
       wasUser = !!currentUser();
+      root.querySelector('.signin-card')?.remove();
+      if (!wasUser) render();
       if (tab === 'public') loadPublic();
     }
   });
@@ -332,54 +381,68 @@ export function openImport(app, preset = '') {
   const sh = openSheet({ title: 'Add a song', className: 'import' });
   const appUrl = location.origin + location.pathname;
   const bm = bookmarklet(appUrl);
+  const UG = 'https://www.ultimate-guitar.com/';
+  const ugSearch = (q) => (q ? `${UG}search.php?search_type=title&value=${encodeURIComponent(q)}` : UG);
+  const ugLink = (q, text = 'Ultimate Guitar') => `<a class="ug-link" href="${esc(ugSearch(q))}" target="_blank" rel="noopener">${text} ${icon('link')}</a>`;
+
   sh.body.innerHTML = `
     <div class="seg-mini imp-tabs" role="tablist">
-      <button data-tab="link" class="on">${icon('link')}Link</button>
+      <button data-tab="search" class="on">${icon('keys')}Search</button>
+      <button data-tab="link">${icon('link')}Link</button>
       <button data-tab="paste">${icon('paste')}Paste text</button>
     </div>
-    <div class="imp-pane" data-pane="link">
-      <label class="field"><span>Ultimate Guitar link</span>
+
+    <div class="imp-pane" data-pane="search">
+      <label class="field"><span>Search Ultimate Guitar</span>
+        <input type="search" data-q enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Song title, artist or both">
+      </label>
+      <p class="imp-status" role="status"></p>
+      <ul class="ug-results" aria-live="polite"></ul>
+      <p class="imp-hint" data-search-hint>Shows the free <b>Chords</b> versions, most popular first. Can't find it? Look on ${ugLink('', 'Ultimate Guitar')} and use <b>Link</b>.</p>
+    </div>
+
+    <div class="imp-pane" data-pane="link" hidden>
+      <label class="field"><span>Link to a song on Ultimate Guitar</span>
         <div class="field-row">
           <input type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="tabs.ultimate-guitar.com/tab/…" data-url>
-          <button class="icon-btn" data-paste-url aria-label="Paste link">${icon('paste')}</button>
+          <button class="icon-btn" data-paste-url aria-label="Paste link from the clipboard">${icon('paste')}</button>
         </div>
       </label>
-      <button class="btn primary wide" data-go-link>Import song</button>
+      <button class="btn primary wide" data-go-link>Add song</button>
       <p class="imp-status" role="status"></p>
-      <details class="imp-more" data-bm-help>
-        <summary>Send songs straight from the Ultimate Guitar page</summary>
-        <ol>
-          <li>On a computer, drag this button to your bookmarks bar: <a class="bm-link" href="${esc(bm)}" onclick="return false">Send to Legato</a></li>
-          <li>On iPhone, bookmark any page, edit the bookmark and replace its address with the code below.</li>
-          <li>Open a song's <b>Chords</b> page on Ultimate Guitar and tap the bookmark.</li>
-        </ol>
-        <div class="code-box"><code>${esc(bm.slice(0, 90))}…</code><button class="btn ghost small" data-copy-bm>${icon('copy')}Copy code</button></div>
-      </details>
-      <details class="imp-more">
-        <summary>Import server</summary>
-        <p>Links are fetched through Legato's own small server at <code>/api/ug</code> (run <code>node server.js</code>, or deploy to Vercel). If this copy of the app is hosted without it, enter another server address here.</p>
-        <input class="proxy" type="url" placeholder="https://your-server.example/api/ug" value="${esc(app.settings.proxy)}" data-proxy autocomplete="off" autocapitalize="off" spellcheck="false">
-      </details>
+      <p class="imp-hint">Open the song's <b>Chords</b> version on ${ugLink('', 'Ultimate Guitar')}, copy the address (or use its Share button), then paste it here. Pro and Official versions can't be added.</p>
     </div>
+
     <div class="imp-pane" data-pane="paste" hidden>
       <label class="field"><span>Chords and lyrics</span>
-        <textarea rows="9" data-text spellcheck="false" placeholder="Paste chords over lyrics, Ultimate Guitar text, or ChordPro ([Am]like this)."></textarea>
+        <textarea rows="9" data-text spellcheck="false" placeholder="Paste any chord sheet: chords above the lyrics, Ultimate Guitar text, or ChordPro like [Am]this."></textarea>
       </label>
       <div class="field-2">
         <label class="field"><span>Title</span><input data-title autocomplete="off"></label>
         <label class="field"><span>Artist</span><input data-artist autocomplete="off"></label>
       </div>
       <label class="field capo-field"><span>Capo</span><input data-capo type="number" min="0" max="11" value="0" inputmode="numeric"></label>
-      <button class="btn primary wide" data-go-paste>Import song</button>
+      <button class="btn primary wide" data-go-paste>Add song</button>
       <p class="imp-status" role="status"></p>
-    </div>`;
+      <p class="imp-hint">Title, artist and capo are filled in from the text when they're in it. Pasted songs can't be shared to the public library, because that needs the link.</p>
+    </div>
+
+    <details class="imp-more" data-bm-help>
+      <summary>Other ways</summary>
+      <p><b>From the Ultimate Guitar page itself (computer).</b> Drag this button to your bookmarks bar: <a class="bm-link" href="${esc(bm)}" onclick="return false">Send to Legato</a>. Then, on a song's Chords page, click the bookmark and the song opens here.</p>
+      <div class="code-box"><code>${esc(bm.slice(0, 80))}…</code><button class="btn ghost small" data-copy-bm>${icon('copy')}Copy bookmark code</button></div>
+      <p><b>Import server.</b> Search and links go through this app's own small server. Only if this copy runs without one, enter another server's address:</p>
+      <input class="proxy" type="url" placeholder="https://your-server.example/api/ug" value="${esc(app.settings.proxy)}" data-proxy autocomplete="off" autocapitalize="off" spellcheck="false">
+    </details>`;
 
   const q = (s) => sh.body.querySelector(s);
   const urlInput = q('[data-url]');
+  const searchInput = q('[data-q]');
   urlInput.value = preset;
   const setTab = (t) => {
     sh.body.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     sh.body.querySelectorAll('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== t));
+    requestAnimationFrame(() => (t === 'search' ? searchInput : t === 'link' ? urlInput : q('[data-text]')).focus());
   };
   const status = (pane, msg, kind = '') => {
     const el = sh.body.querySelector(`[data-pane="${pane}"] .imp-status`);
@@ -397,28 +460,79 @@ export function openImport(app, preset = '') {
     toast(`Added ${song.title}`);
   };
 
-  const goLink = async () => {
-    const v = urlInput.value.trim();
-    if (!v) return status('link', 'Paste a link first.', 'err');
-    const btn = q('[data-go-link]');
-    btn.disabled = true;
-    status('link', '<span class="spinner"></span>Fetching the tab…');
+  const noServer = (pane) =>
+    status(
+      pane,
+      `This copy of Legato can't reach Ultimate Guitar (it has no import server). Use <a href="#" data-to-paste>Paste text</a>, or the bookmark under Other ways.`,
+      'err',
+    );
+
+  // ---- add from a link (also used by search results)
+  const addFrom = async (url, pane, btn) => {
+    if (btn) btn.disabled = true;
+    status(pane, '<span class="spinner"></span>Fetching the song…');
     try {
-      const data = await importFromUrl(v, app.settings);
-      finish(data, 'ug');
+      finish(await importFromUrl(url, app.settings), 'ug');
     } catch (e) {
-      if (e.code === 'NO_ROUTE') {
-        status(
-          'link',
-          `Couldn't fetch that link: this copy of Legato has no import server. Use the bookmark below, copy the chords from the page into <a href="#" data-to-paste>Paste text</a>, or set an import server.`,
-          'err',
-        );
-        q('[data-bm-help]').open = true;
-      } else status('link', esc(e.message), 'err');
-    } finally {
-      btn.disabled = false;
+      if (e.code === 'NO_ROUTE') noServer(pane);
+      else status(pane, esc(e.message), 'err');
+      if (btn) btn.disabled = false;
     }
   };
+  const goLink = () => {
+    const v = urlInput.value.trim();
+    if (!v) return status('link', 'Paste a link first.', 'err');
+    addFrom(v, 'link', q('[data-go-link]'));
+  };
+
+  // ---- search
+  let searchTimer = 0;
+  let lastQuery = '';
+  const runSearch = async () => {
+    const text = searchInput.value.trim();
+    if (text === lastQuery) return;
+    lastQuery = text;
+    const list = q('.ug-results');
+    if (text.length < 3) {
+      list.innerHTML = '';
+      status('search', '');
+      q('[data-search-hint]').hidden = false;
+      return;
+    }
+    status('search', '<span class="spinner"></span>Searching…');
+    try {
+      const found = await searchUG(text, app.settings);
+      if (text !== lastQuery) return; // a newer search is on its way
+      q('[data-search-hint]').hidden = !!found.length;
+      status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
+      list.innerHTML = found
+        .map(
+          (r) => `<li><button class="ug-hit" data-add-url="${esc(r.url)}">
+            <span class="ug-t">${esc(r.title)}</span>
+            <span class="ug-a">${esc(r.artist)}</span>
+            <span class="ug-m">Version ${r.version}${r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : ''}</span>
+            <span class="ug-add">${icon('plus')}</span>
+          </button></li>`,
+        )
+        .join('');
+      if (found.length) list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
+    } catch (e) {
+      if (text !== lastQuery) return;
+      list.innerHTML = '';
+      status('search', esc(e.message), 'err');
+    }
+  };
+  searchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 450);
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      clearTimeout(searchTimer);
+      lastQuery = '';
+      runSearch();
+    }
+  });
 
   const goPaste = () => {
     const text = q('[data-text]').value;
@@ -446,8 +560,9 @@ export function openImport(app, preset = '') {
       return;
     }
     const b = e.target.closest('button');
-    if (!b) return;
+    if (!b || b.disabled) return;
     if (b.dataset.tab) setTab(b.dataset.tab);
+    else if (b.dataset.addUrl) addFrom(b.dataset.addUrl, 'search', b);
     else if (b.hasAttribute('data-go-link')) goLink();
     else if (b.hasAttribute('data-go-paste')) goPaste();
     else if (b.hasAttribute('data-paste-url')) {
@@ -485,5 +600,8 @@ export function openImport(app, preset = '') {
     const capo = /\bcapo\b[^\d\n]{0,16}?(\d{1,2})/i.exec(text); // "Capo 2", "Capo: 2", "Capo on 2nd fret"
     if (capo && q('[data-capo]').value === '0') q('[data-capo]').value = capo[1];
   });
-  if (preset) goLink();
+  if (preset) {
+    setTab('link');
+    goLink();
+  } else requestAnimationFrame(() => searchInput.focus());
 }

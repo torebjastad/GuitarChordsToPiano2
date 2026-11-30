@@ -7,7 +7,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchUG } from './lib/ug-fetch.js';
+import { fetchUG, searchUG } from './lib/ug-fetch.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 5173;
@@ -37,7 +37,7 @@ const server = http.createServer(async (req, res) => {
     const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
     if (req.method === 'OPTIONS') return send(res, 204, '', 'text/plain', { ...cors, 'Access-Control-Allow-Methods': 'GET' });
     try {
-      const data = await fetchUG(url.searchParams.get('url'));
+      const data = url.searchParams.has('q') ? { results: await searchUG(url.searchParams.get('q')) } : await fetchUG(url.searchParams.get('url'));
       return send(res, 200, JSON.stringify(data), undefined, cors);
     } catch (e) {
       return send(res, e.status || 500, JSON.stringify({ error: e.message }), undefined, cors);

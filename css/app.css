@@ -1893,6 +1893,8 @@ code {
 /* import */
 .imp-tabs {
   margin: 4px 0 14px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
 }
 .imp-pane {
   display: grid;
@@ -2621,4 +2623,180 @@ code {
 }
 .share-btn.shared i {
   display: block;
+}
+
+/* ------------------------------------------------------------ add a song: search */
+.imp-hint {
+  margin: 0 2px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+.ug-link {
+  color: var(--brass);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ug-link .ico {
+  width: 13px;
+  height: 13px;
+  vertical-align: -2px;
+}
+.ug-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ug-hit {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: 't add' 'a add' 'm add';
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.ug-hit:disabled {
+  opacity: 0.6;
+}
+.ug-t {
+  grid-area: t;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+}
+.ug-a {
+  grid-area: a;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ug-m {
+  grid-area: m;
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+.ug-add {
+  grid-area: add;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--bg);
+}
+.ug-add .ico {
+  width: 18px;
+  height: 18px;
+}
+.ug-more {
+  font-size: 13px;
+  color: var(--text-3);
+  padding: 4px 2px;
+}
+
+/* ------------------------------------------------------------ sign-in card and welcome */
+.signin-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  align-items: start;
+  margin: 6px 0 20px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+}
+.sc-icon {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--rh) 16%, transparent);
+  color: var(--rh-deep);
+}
+.sc-text b {
+  display: block;
+  font-size: 15.5px;
+}
+.sc-text span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.sc-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+.welcome .sheet-head h2:empty {
+  display: none;
+}
+.welcome .sheet-body {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.wl-mark {
+  justify-self: center;
+  margin-top: 4px;
+}
+.wl-title {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 600;
+}
+.wl-lead {
+  margin: 0 0 6px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.wl-points {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.wl-points li {
+  display: grid;
+  grid-template-columns: 34px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.wl-points .ico {
+  width: 26px;
+  height: 26px;
+  color: var(--rh-deep);
+  margin-top: 2px;
+}
+.wl-points b {
+  display: block;
+  font-size: 15px;
+}
+.wl-points span {
+  display: block;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.wl-note {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-3);
 }

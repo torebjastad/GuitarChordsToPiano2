@@ -66,6 +66,23 @@ export async function importFromUrl(input, settings) {
   throw Object.assign(new Error("Couldn't fetch that page from here."), { code: 'NO_ROUTE', details: errors });
 }
 
+/** Search Ultimate Guitar through the import server: [{ title, artist, version, rating, votes, url }]. */
+export async function searchUG(query, settings) {
+  const custom = (settings.proxy || IMPORT_SERVER || '').trim();
+  const ep = custom || new URL('api/ug', location.href).href;
+  const u = new URL(ep);
+  u.searchParams.set('q', query);
+  let r;
+  try {
+    r = await fetch(u.href, { signal: AbortSignal.timeout(16000) });
+  } catch {
+    throw new Error("Couldn't reach the search. Are you offline?");
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Search answered ${r.status}`);
+  return j.results || [];
+}
+
 /** Bookmarklet: run it on an Ultimate Guitar page to send the song to this app. */
 export function bookmarklet(appUrl) {
   const code = `(function(){try{var d=null;try{d=window.UGAPP.store.page.data}catch(e){}if(!d||!d.tab_view){var s=document.querySelector('.js-store');d=JSON.parse(s.getAttribute('data-content')).store.page.data}var t=d.tab||{},v=d.tab_view||{},m=v.meta||{};if(!v.wiki_tab||!v.wiki_tab.content)throw 0;var o={title:t.song_name,artist:t.artist_name,capo:m.capo||0,key:m.tonality||t.tonality_name||'',url:location.href,content:v.wiki_tab.content,s:(v.strummings||[]).slice(0,1).map(function(p){return{bpm:p.bpm,den:p.denuminator,tri:p.is_triplet,n:(p.measures||[]).length}})};location.href=${JSON.stringify(

@@ -16,9 +16,14 @@ The server prints a **Network** address as well, such as `http://192.168.1.20:51
 
 ## Getting songs in
 
-- **Link:** paste an Ultimate Guitar *Chords* link. Browsers can't read UG pages directly (CORS), so the app fetches them through its own small endpoint at `/api/ug`. That endpoint is in `server.js` locally and in `api/ug.js` when deployed. It only fetches `ultimate-guitar.com` pages, so it can't be used as an open proxy.
-- **Bookmark:** the import sheet has a "Send to Legato" bookmarklet. Tap it while you're on a UG chords page and the song opens in Legato. This works even when the app is hosted without a server.
-- **Paste text:** plain chords-over-lyrics, Ultimate Guitar markup, or ChordPro (`[Am]like this`). Title, artist and capo are picked up automatically when they're in the text.
+Tap **Add a song**:
+
+- **Search** (the default): type a song or artist. Legato searches Ultimate Guitar and lists the free *Chords* versions, most-rated first; tap one to add it. A link opens the full search on Ultimate Guitar in a new tab.
+- **Link:** paste the address of a Chords page on Ultimate Guitar (the paste button reads your clipboard).
+- **Paste text:** any chord sheet: chords over lyrics, Ultimate Guitar markup, or ChordPro (`[Am]like this`). Title, artist and capo are picked up when they're in the text.
+- **Other ways:** a "Send to Legato" bookmarklet for the Ultimate Guitar page itself, and an import-server setting for copies hosted without one.
+
+Search and links go through the app's own small endpoint, `/api/ug` (`?q=` searches, `?url=` fetches a tab), in `server.js` locally and `api/ug.js` on Vercel. It only talks to `ultimate-guitar.com`, so it can't be used as an open proxy.
 
 Ultimate Guitar has no time-signature field, but most chord pages carry the contributor's strumming pattern: a tempo, eighths or sixteenths, and whether the feel is triplet. Legato reads the time signature and tempo from that (triplet strumming means compound time such as 6/8), or from `{time: 6/8}` and `{tempo: 118}` in pasted ChordPro. You can always change them in the tempo sheet, and songs imported earlier have a button there to read them from the tab.
 
