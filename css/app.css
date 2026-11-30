@@ -2305,6 +2305,18 @@ code {
   flex: 1;
   border-top: 1px solid var(--line, rgba(127, 127, 127, 0.25));
 }
-.btn.danger {
-  color: #d9453b;
+.btn.acc-delete {
+  background: transparent;
+  color: #ff8a70;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 138, 112, 0.45);
+}
+:root[data-theme='light'] .btn.acc-delete {
+  color: #b83a22;
+  box-shadow: inset 0 0 0 1.5px rgba(184, 58, 34, 0.45);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .btn.acc-delete {
+    color: #b83a22;
+    box-shadow: inset 0 0 0 1.5px rgba(184, 58, 34, 0.45);
+  }
 }

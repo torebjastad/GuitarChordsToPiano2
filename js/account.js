@@ -59,7 +59,7 @@ export function openAccount() {
         <p class="acc-lead">Your songs and voicing edits are kept the same on every device where you sign in with this account. Where you are in each song stays per device.</p>
         <button class="btn primary wide" data-sync ${st.state === 'syncing' ? 'disabled' : ''}>${icon('loop')}Sync now</button>
         <button class="btn ghost wide" data-signout>Sign out</button>
-        <button class="btn ghost wide danger" data-delete>${icon('trash')}Delete my account and synced songs</button>
+        <button class="btn wide acc-delete" data-delete>${icon('trash')}Delete my account and synced songs</button>
         <p class="acc-note">Songs stay on this device when you sign out or delete the account.</p>`;
       return;
     }
