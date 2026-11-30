@@ -5,6 +5,8 @@ import { parseSong, guessMeta } from './parser.js';
 import { transposeSong } from './music.js';
 import { importFromUrl, bookmarklet, findUrl } from './importer.js';
 import { newSong } from './store.js';
+import { openAccount, cloudBadge } from './account.js';
+import { onCloudChange } from './cloud.js';
 import { heroArt } from './art.js';
 
 const summaryCache = new Map();
@@ -48,7 +50,10 @@ export function mountLibrary(root, app) {
     <div class="lib">
       <header class="lib-head">
         <div class="brand">${mark(30)}<span class="wordmark">Legato</span></div>
-        ${songs.length ? `<button class="text-btn" data-act="edit">${editing ? 'Done' : 'Edit'}</button>` : ''}
+        <div class="lib-tools">
+          ${songs.length ? `<button class="text-btn" data-act="edit">${editing ? 'Done' : 'Edit'}</button>` : ''}
+          ${cloudBadge() !== 'off' ? `<button class="icon-btn cloud-btn" data-act="account" data-state="${cloudBadge()}" aria-label="Sync across devices">${icon('cloud')}<i></i></button>` : ''}
+        </div>
       </header>
       <section class="hero">
         <div class="hero-art">${heroArt()}</div>
@@ -83,10 +88,16 @@ export function mountLibrary(root, app) {
       render();
     } else if (b.dataset.act === 'add') openImport(app);
     else if (b.dataset.act === 'demo') app.addDemo();
+    else if (b.dataset.act === 'account') openAccount();
   });
 
   render();
-  return { destroy() {}, render };
+  // keep the sync dot current
+  const off = onCloudChange(() => {
+    const btn = root.querySelector('.cloud-btn');
+    if (btn) btn.dataset.state = cloudBadge();
+  });
+  return { destroy: off, render };
 }
 
 export function openImport(app, preset = '') {

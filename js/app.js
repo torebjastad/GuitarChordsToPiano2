@@ -6,6 +6,7 @@ import { readHashImport, findUrl } from './importer.js';
 import { isUGUrl } from './ug-extract.js';
 import { DEMO_SONG } from './demo.js';
 import { toast, anySheetOpen } from './ui.js';
+import { startCloud, syncSoon } from './cloud.js';
 
 const view = document.getElementById('app');
 let current = null;
@@ -46,6 +47,7 @@ const app = {
     if (dirty.size || gone.length) ok = storeSongs(app.songs.filter((s) => dirty.has(s.id)), gone) && ok;
     if (moved.size || gone.length) ok = storeMeta(app.songs.filter((s) => moved.has(s.id)), gone) && ok;
     if (!ok) return warnSave(); // keep everything marked so the next save retries
+    if (dirty.size || gone.length) syncSoon(); // signed in: send the change to your other devices
     dirty.clear();
     moved.clear();
     removed.clear();
@@ -164,6 +166,9 @@ function boot() {
     app.saveSettings();
     if (!app.songs.length) app.addSong(newSong(DEMO_SONG));
   }
+
+  // accounts and sync (also picks up a "Continue with Google" redirect before routing)
+  startCloud({ beforeSync: () => app.saveNow(), afterPull: () => refreshFromStorage() });
 
   // song handed over by the bookmarklet
   const incoming = readHashImport();

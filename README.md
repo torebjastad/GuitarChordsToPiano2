@@ -41,6 +41,24 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 - **Song settings** has transpose, simple triads vs. full chords, hand registers, a "stay centred ↔ move least" slider, finger numbers, note names, next-chord rings and theme.
 - Everything is saved in the browser as you go: songs, their settings and every voicing edit. Several open tabs don't overwrite each other's edits. On iPhone, a Home Screen app keeps its own storage, separate from Safari, so songs edited in one don't appear in the other.
 
+## Sync across devices (Supabase)
+
+Signed in, your songs and voicing edits are the same on every device; signed out, everything stays local as before. `js/cloud.js` talks to [Supabase](https://supabase.com) with plain `fetch` (no client library), and its header comment walks through each call:
+
+- **Sign-in:** you get a one-time code by email (`/auth/v1/otp`, then `/auth/v1/verify`), or use "Continue with Google". Supabase returns an access token (a JWT, valid about an hour) and a refresh token, which the app keeps in localStorage and refreshes before it expires.
+- **Data:** one row per song in a Postgres table, read and written through Supabase's REST API (`/rest/v1/songs`).
+- **Security:** Row Level Security policies in `supabase/schema.sql` make the database itself refuse any row whose `user_id` isn't the one in your token. That's why the publishable key in `js/config.js` can be public.
+- **Merging:** every song carries a revision that goes up on each edit; per song the newer one wins, so edits to different songs on different devices both survive. Deletions are kept as rows marked deleted, so they reach your other devices too. Sync runs at start-up, when the app comes back to the foreground, and shortly after each edit.
+
+Setting it up on your own copy:
+
+1. Create a free project at supabase.com.
+2. In **SQL Editor**, run `supabase/schema.sql`.
+3. In **Authentication → Emails**, edit the **Magic Link** and **Confirm signup** templates so they include the code, `{{ .Token }}`. Codes work inside an iPhone Home Screen app, where a link would open Safari instead.
+4. In **Authentication → URL Configuration**, set the Site URL to your app's address.
+5. Copy the Project URL and the publishable (anon) key from **Project Settings → API Keys** into `js/config.js`.
+6. Optional: enable **Google** under **Authentication → Sign In / Providers** (it needs an OAuth client from Google Cloud) and set `SUPABASE_GOOGLE = true`.
+
 ## The piano sound
 
 The piano is a real grand: the [Salamander Grand Piano](https://sfzinstruments.github.io/pianos/salamander) (a Yamaha C5 recorded by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)), as the MP3 set published by Tone.js. There are 30 recordings in `samples/piano/`, one every three semitones, so any note is at most a semitone from its recording. `js/audio.js` loads the ones a song needs when you open it, trims the encoder's lead-in silence so a chord's notes land together, and keeps the first five seconds. The service worker caches them for offline use.
@@ -75,6 +93,8 @@ js/keyboard.js               SVG keyboards, 88-key overview, mini keyboards
 js/player.js                 practice screen, editor, tempo and settings sheets
 js/library.js, importer.js   song list, import sheet, bookmarklet
 js/store.js                  saving songs, edits and settings
+js/cloud.js, account.js      sign-in and sync through Supabase, and its sheet
+supabase/schema.sql          database table and security rules for sync
 samples/piano/               Salamander Grand Piano recordings (CC BY 3.0)
 js/piano.js, piano-worker.js physical piano model (fallback), rendered off the main thread
 js/audio.js                  playback, dampers, room, metronome, lookahead clock

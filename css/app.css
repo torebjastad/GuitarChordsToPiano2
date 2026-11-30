@@ -2212,3 +2212,99 @@ code {
 .ed-tones .tones {
   font-size: 14px;
 }
+
+/* ------------------------------------------------------------ sync */
+.lib-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cloud-btn {
+  position: relative;
+}
+.cloud-btn i {
+  position: absolute;
+  right: 7px;
+  bottom: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg);
+  background: var(--text-3);
+}
+.cloud-btn[data-state='ok'] i {
+  background: #3fae6a;
+}
+.cloud-btn[data-state='syncing'] i {
+  background: var(--rh);
+  animation: fadein 0.8s ease-in-out infinite alternate;
+}
+.cloud-btn[data-state='error'] i {
+  background: #d9453b;
+}
+.cloud-btn[data-state='out'] i {
+  display: none;
+}
+.account .sheet-body {
+  display: grid;
+  gap: 10px;
+}
+.acc-lead {
+  margin: 0 2px 4px;
+  color: var(--text-2);
+  font-size: 14.5px;
+  line-height: 1.45;
+}
+.acc-note,
+.acc-msg {
+  margin: 4px 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+.acc-msg {
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.acc-user {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+.acc-user .ico {
+  width: 30px;
+  height: 30px;
+}
+.acc-user b {
+  display: block;
+  font-size: 15px;
+}
+.acc-user small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.acc-user small.err {
+  color: #d9453b;
+}
+.acc-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.acc-or::before,
+.acc-or::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.25));
+}
+.btn.danger {
+  color: #d9453b;
+}

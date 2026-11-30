@@ -10,6 +10,7 @@ import { meterOf, meterFromBeats, timingFromText } from './meter.js';
 
 export const SONGS = 'legato.songs.v1';
 const META = 'legato.meta.v1';
+const GONE = 'legato.deleted.v1'; // songs deleted on this device: id -> when, so sync can delete them elsewhere
 const SETTINGS = 'legato.settings.v1';
 
 export const DEFAULT_SETTINGS = {
@@ -76,12 +77,24 @@ export function loadSongs() {
 /** Write the songs changed here and drop the removed ones; every other stored song is left as it is. */
 export function storeSongs(changed, removed = []) {
   const byId = new Map(storedList().map((s) => [s.id, s]));
-  for (const id of removed) byId.delete(id);
+  const gone = read(GONE, {});
+  for (const id of removed) {
+    const old = byId.get(id);
+    gone[id] = Math.max(Date.now(), ((old && old.rev) || 0) + 1);
+    byId.delete(id);
+  }
   for (const s of changed) {
     const { pos, opened, ...rest } = s;
     byId.set(s.id, rest);
+    delete gone[s.id];
   }
+  if (removed.length || changed.length) write(GONE, gone);
   return write(SONGS, [...byId.values()]);
+}
+
+/** Songs deleted on this device, with when: { id: rev }. */
+export function loadDeleted() {
+  return read(GONE, {});
 }
 
 /** Save the position and last-opened time of the given songs. */
