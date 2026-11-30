@@ -776,6 +776,20 @@ export function mountPlayer(root, song, app) {
   const onKey = (e) => {
     if (anySheetOpen() || e.target.closest?.('input, textarea, select')) return;
     const k = e.key;
+    // the "also for" bar is up: 1, 2, 3 … pick its options; Esc closes it
+    if (bar.i >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (/^[1-9]$/.test(k)) {
+        const btn = applyBar.querySelectorAll('button')[+k - 1];
+        if (btn) {
+          e.preventDefault();
+          btn.click();
+          return;
+        }
+      } else if (k === 'Escape') {
+        hideApplyBar();
+        return;
+      }
+    }
     // Ctrl (Cmd on Mac) + ←/→: the next or previous voicing; with Shift, the left hand
     if ((e.ctrlKey || e.metaKey) && (k === 'ArrowLeft' || k === 'ArrowRight')) {
       e.preventDefault();
@@ -876,6 +890,8 @@ export function mountPlayer(root, song, app) {
     applyBar.innerHTML = `<div class="ab-label">${esc(label)}</div><div class="ab-row">${
       opts.length ? `<span class="ab-lead">Also for</span>${opts.join('')}` : ''
     }<button data-apply="undo" class="ab-undo">Undo</button></div>`;
+    // on a computer, number keys pick the options in order (badges show which)
+    applyBar.querySelectorAll('button').forEach((b, k) => b.insertAdjacentHTML('afterbegin', `<kbd>${k + 1}</kbd>`));
     applyBar.classList.add('show');
     clearTimeout(barTimer);
     barTimer = setTimeout(hideApplyBar, 9000);

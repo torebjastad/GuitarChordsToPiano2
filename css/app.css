@@ -2427,3 +2427,27 @@ code {
   background: transparent;
   color: var(--rh);
 }
+
+.apply-bar kbd {
+  display: none;
+}
+/* number-key badges only where there is a keyboard and a mouse */
+@media (hover: hover) and (pointer: fine) {
+  .apply-bar kbd {
+    display: inline-grid;
+    place-items: center;
+    min-width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    padding: 0 3px;
+    border-radius: 4px;
+    font: 700 10.5px/1 var(--font-ui);
+    color: var(--text);
+    background: var(--bg);
+    opacity: 0.85;
+  }
+  .apply-bar .ab-undo kbd {
+    background: var(--rh);
+    color: var(--bg);
+  }
+}
