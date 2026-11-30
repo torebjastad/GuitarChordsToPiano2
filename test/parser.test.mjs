@@ -85,3 +85,13 @@ Tell you I&rsquo;ll set you apart &mdash; s&oslash;t[/tab]`;
   assert.deepEqual(transposeSong(['C', 'F'], 0), ['C', 'F']);
   console.log('key-consistent transposition passed');
 }
+
+// Official tabs are Pro-only notation: say so instead of a generic error
+{
+  const { isOfficialUrl, fromStoreData, OFFICIAL_MSG } = await import('../js/ug-extract.js');
+  assert.equal(isOfficialUrl('https://tabs.ultimate-guitar.com/tab/coldplay/the-scientist-official-2090785'), true);
+  assert.equal(isOfficialUrl('https://tabs.ultimate-guitar.com/tab/coldplay/the-scientist-chords-1199'), false);
+  assert.throws(() => fromStoreData({}, 'https://tabs.ultimate-guitar.com/tab/x/y-official-1'), { message: OFFICIAL_MSG });
+  assert.throws(() => fromStoreData({}, 'https://x.ultimate-guitar.com/pro/'), /^Error: That page has no chord text/);
+  console.log('official-tab detection passed');
+}

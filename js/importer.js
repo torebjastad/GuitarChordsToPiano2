@@ -1,7 +1,7 @@
 // Getting songs in: Ultimate Guitar links (via the app's own /api/ug endpoint,
 // a custom proxy, or public CORS proxies as a last resort), pasted text, and a
 // bookmarklet that runs on the Ultimate Guitar page itself.
-import { extractUG, isUGUrl } from './ug-extract.js';
+import { extractUG, isUGUrl, isOfficialUrl, OFFICIAL_MSG } from './ug-extract.js';
 import { IMPORT_SERVER } from './config.js';
 import { detectTiming } from './meter.js';
 
@@ -39,6 +39,7 @@ async function tryEndpoint(endpoint, url) {
 export async function importFromUrl(input, settings) {
   const url = findUrl(input) || input.trim();
   if (!isUGUrl(url)) throw Object.assign(new Error('That does not look like an Ultimate Guitar link.'), { code: 'BAD_URL' });
+  if (isOfficialUrl(url)) throw Object.assign(new Error(OFFICIAL_MSG), { code: 'OFFICIAL' });
   const endpoints = [];
   const custom = (settings.proxy || IMPORT_SERVER || '').trim();
   if (custom) endpoints.push(custom);

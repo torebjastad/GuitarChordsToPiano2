@@ -28,6 +28,18 @@ export function decodeEntities(s) {
   });
 }
 
+export const OFFICIAL_MSG =
+  'That is an Official tab. Ultimate Guitar only shows those to Pro subscribers, and the notes are not in a form Legato can read. Open a "Chords" version of the song instead.';
+
+/** Official tabs (".../the-scientist-official-2090785") are Pro-only notation, not a chord sheet. */
+export function isOfficialUrl(u) {
+  try {
+    return /-official-\d+\/?$/i.test(new URL(u).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function isUGUrl(u) {
   try {
     const x = new URL(u);
@@ -45,8 +57,13 @@ export function fromStoreData(d, url) {
   const meta = view.meta || {};
   const content = view.wiki_tab && view.wiki_tab.content;
   if (!content) {
-    const kind = tab.type_name || tab.type || 'This';
-    throw new Error(`${kind} tabs carry no chord text. Open a "Chords" version of the song instead.`);
+    if (isOfficialUrl(url) || /official|pro/i.test(tab.type_name || tab.type || '')) throw new Error(OFFICIAL_MSG);
+    const kind = tab.type_name || tab.type;
+    throw new Error(
+      kind
+        ? `${kind} tabs carry no chord text. Open a "Chords" version of the song instead.`
+        : 'That page has no chord text. Open a "Chords" version of the song instead.',
+    );
   }
   return {
     title: tab.song_name || '',
