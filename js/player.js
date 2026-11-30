@@ -553,6 +553,7 @@ export function mountPlayer(root, song, app) {
   function go(i, o = {}) {
     i = clamp(i, 0, S.events.length - 1);
     const changed = i !== S.idx;
+    if (changed && bar.i >= 0) hideApplyBar();
     S.idx = i;
     song.pos = i;
     app.moved(song);
@@ -775,6 +776,19 @@ export function mountPlayer(root, song, app) {
   const onKey = (e) => {
     if (anySheetOpen() || e.target.closest?.('input, textarea, select')) return;
     const k = e.key;
+    // Ctrl (Cmd on Mac) + ←/→: the next or previous voicing; with Shift, the left hand
+    if ((e.ctrlKey || e.metaKey) && (k === 'ArrowLeft' || k === 'ArrowRight')) {
+      e.preventDefault();
+      const hand = e.shiftKey ? 'lh' : 'rh';
+      const i = S.idx;
+      const snap = bar.i === i && bar.snap ? bar.snap : snapshot(i);
+      if (nudge(hand, k === 'ArrowRight' ? 1 : -1)) {
+        showApplyBar(i, nudgeLabel(i, hand), snap);
+        if (settings.playChords) playEvent(i);
+        markHint('drag');
+      }
+      return;
+    }
     if (k === ' ' || k === 'Enter') {
       e.preventDefault();
       mainAction();
@@ -820,8 +834,78 @@ export function mountPlayer(root, song, app) {
   /** Chords an edit reaches: this one, this and the later ones with the same name, or every one. */
   function scopeTargets(i, scope) {
     if (scope === 'one') return [i];
-    const name = S.events[i].orig;
-    return S.events.filter((e) => e.orig === name && (scope === 'all' || e.i >= i)).map((e) => e.i);
+    const { orig: name, section } = S.events[i];
+    return S.events
+      .filter((e) => e.orig === name && (scope === 'all' || (scope === 'section' ? e.section === section : e.i >= i)))
+      .map((e) => e.i);
+  }
+
+  // ------------------------------------------------------------ "also use for" bar
+  // After a chord is changed by dragging or Ctrl+arrow: one tap copies the new
+  // voicing to the same chord in this part, the rest of the song, or everywhere.
+
+  const applyBar = document.createElement('div');
+  applyBar.className = 'apply-bar';
+  applyBar.setAttribute('role', 'group');
+  root.appendChild(applyBar);
+  let barTimer = 0;
+  const bar = { i: -1, snap: null };
+
+  function hideApplyBar() {
+    clearTimeout(barTimer);
+    applyBar.classList.remove('show');
+    bar.i = -1;
+    bar.snap = null;
+  }
+
+  function showApplyBar(i, label, snap) {
+    const ev = S.events[i];
+    const name = esc(prettyChord(ev.name));
+    const part = S.parsed.blocks[ev.section];
+    const partName = part && part.type === 'section' ? part.name : 'this part';
+    const nSec = scopeTargets(i, 'section').length;
+    const nRest = scopeTargets(i, 'rest').length;
+    const nAll = scopeTargets(i, 'all').length;
+    const opts = [];
+    if (nSec > 1 && nSec < nAll) opts.push(`<button data-apply="section">${esc(partName)} <i>${nSec}</i></button>`);
+    if (nRest > 1 && nRest < nAll && nRest !== nSec) opts.push(`<button data-apply="rest">From here <i>${nRest}</i></button>`);
+    if (nAll > 1) opts.push(`<button data-apply="all">Every ${name} <i>${nAll}</i></button>`);
+    bar.i = i;
+    bar.snap = snap;
+    applyBar.setAttribute('aria-label', `Use this ${name} voicing for more chords`);
+    applyBar.innerHTML = `<div class="ab-label">${esc(label)}</div><div class="ab-row">${
+      opts.length ? `<span class="ab-lead">Also for</span>${opts.join('')}` : ''
+    }<button data-apply="undo" class="ab-undo">Undo</button></div>`;
+    applyBar.classList.add('show');
+    clearTimeout(barTimer);
+    barTimer = setTimeout(hideApplyBar, 9000);
+  }
+
+  applyBar.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b || bar.i < 0) return;
+    const i = bar.i;
+    const what = b.dataset.apply;
+    if (what === 'undo') {
+      restore(i, bar.snap);
+      hideApplyBar();
+      return;
+    }
+    const before = JSON.stringify(song.edits);
+    const n = scopeTargets(i, what).length;
+    applyPin(i, what, voicingPatch(i));
+    hideApplyBar();
+    toast(`${n} ${prettyChord(S.events[i].name)} chords now play like this`, { action: 'Undo', onAction: () => restoreEdits(before) });
+  });
+  applyBar.addEventListener('pointerenter', () => clearTimeout(barTimer));
+  applyBar.addEventListener('pointerleave', () => {
+    if (bar.i >= 0) barTimer = setTimeout(hideApplyBar, 5000);
+  });
+
+  /** After a nudge: what the chord is now. */
+  function nudgeLabel(i, hand) {
+    const sol = S.solution[i];
+    return hand === 'rh' ? `${shapeLabel(sol.shape)} · ${labelIn(i, sol.rh[0])}` : `Bass ${labelIn(i, sol.lh[0] ?? 0)}`;
   }
 
   /** This chord's current voicing, as an edit that can be copied onto others. */
@@ -911,11 +995,9 @@ export function mountPlayer(root, song, app) {
       if (!moved && performance.now() - t0 < 600) {
         openEditor(hand);
       } else if (steps) {
-        const sol = S.solution[S.idx];
         const i = S.idx;
-        const label = hand === 'rh' ? `${shapeLabel(sol.shape)} · ${labelIn(i, sol.rh[0])}` : `Bass ${labelIn(i, sol.lh[0] ?? 0)}`;
-        const s = snap;
-        toast(label, { action: 'Undo', onAction: () => restore(i, s) });
+        // a second drag on the same chord keeps undo pointing at how it was before the first
+        showApplyBar(i, nudgeLabel(i, hand), bar.i === i && bar.snap ? bar.snap : snap);
         if (settings.playChords) playEvent(S.idx);
         markHint('drag');
       }
@@ -1577,6 +1659,7 @@ export function mountPlayer(root, song, app) {
       ro.disconnect();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);
+      clearTimeout(barTimer);
       cancelAnimationFrame(tweenRaf);
     },
   };

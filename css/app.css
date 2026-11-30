@@ -2368,3 +2368,62 @@ code {
   flex-wrap: wrap;
   gap: 4px 14px;
 }
+
+/* ------------------------------------------------------------ "also use for" bar */
+.apply-bar {
+  position: fixed;
+  left: 50%;
+  bottom: calc(96px + var(--safe-b));
+  transform: translate(-50%, 16px);
+  z-index: 79;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 10px 10px;
+  border-radius: 16px;
+  background: var(--text);
+  color: var(--bg);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s, transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.apply-bar.show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+.ab-label {
+  font-size: 12px;
+  opacity: 0.7;
+  margin: 0 4px 6px;
+}
+.ab-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ab-lead {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 2px 0 4px;
+}
+.apply-bar button {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--bg);
+  background: color-mix(in srgb, var(--bg) 16%, transparent);
+}
+.apply-bar button i {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.7;
+  margin-left: 2px;
+}
+.apply-bar .ab-undo {
+  background: transparent;
+  color: var(--rh);
+}
