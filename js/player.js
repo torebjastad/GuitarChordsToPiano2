@@ -1027,9 +1027,12 @@ export function mountPlayer(root, song, app) {
       const dx = e.clientX - x0;
       if (Math.abs(dx) > 10 || Math.abs(e.clientY - y0) > 10) moved = true;
       const want = Math.trunc(dx / STEP);
+      const before = steps;
       while (steps < want && nudge(hand, +1)) steps++;
       while (steps > want && nudge(hand, -1)) steps--;
       if (want !== steps) x0 += (want - steps) * STEP; // hit the end of the ladder
+      // hear each voicing as the drag reaches it
+      if (steps !== before && settings.playChords) playEvent(S.idx);
     });
     const end = () => {
       if (!active) return;
@@ -1040,8 +1043,7 @@ export function mountPlayer(root, song, app) {
         const i = S.idx;
         // a second drag on the same chord keeps undo pointing at how it was before the first
         showApplyBar(i, nudgeLabel(i, hand), bar.i === i && bar.snap ? bar.snap : snap);
-        if (settings.playChords) playEvent(S.idx);
-        markHint('drag');
+        markHint('drag'); // already heard while dragging
       }
     };
     el.addEventListener('pointerup', end);
