@@ -31,7 +31,9 @@ export function mountLibrary(root, app) {
   const row = (s) => {
     const sum = summary(s);
     const meta = [s.artist, `${sum.count} chord${sum.count === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
-    return `<li class="song-row">
+    return `<li class="song-row" data-id="${esc(s.id)}">
+      <button class="swipe-del" data-del="${esc(s.id)}" tabindex="-1" aria-label="Delete ${esc(s.title)}">${icon('trash')}<span>Delete</span></button>
+      <div class="row-main">
       <button class="song-open" data-open="${esc(s.id)}">
         <span class="song-t">${esc(s.title)}</span>
         <span class="song-a">${esc(meta)}</span>
@@ -41,6 +43,7 @@ export function mountLibrary(root, app) {
           .join('')}${sum.chords.length > 6 ? `<span class="more">+${sum.chords.length - 6}</span>` : ''}</span>
       </button>
       ${editing ? `<button class="icon-btn del" data-del="${esc(s.id)}" aria-label="Delete ${esc(s.title)}">${icon('trash')}</button>` : `<span class="chev">${icon('chevRight')}</span>`}
+      </div>
     </li>`;
   };
 
@@ -72,6 +75,75 @@ export function mountLibrary(root, app) {
     </div>`;
   };
 
+  // ---- swipe a song left to reveal Delete (touch screens; a mouse drag works too)
+  const REVEAL = 92;
+  let swipe = null; // the gesture in progress
+  let openRow = null; // the row showing its Delete button
+  let swallowClick = false;
+  const slide = (row, x, animate) => {
+    const main = row.querySelector('.row-main');
+    main.style.transition = animate ? 'transform .22s cubic-bezier(.2,.9,.3,1)' : 'none';
+    main.style.transform = x ? `translateX(${x}px)` : '';
+    row.classList.toggle('swiped', x < 0);
+  };
+  const closeOpen = () => {
+    if (openRow) slide(openRow, 0, true);
+    openRow = null;
+  };
+  root.addEventListener('pointerdown', (e) => {
+    const row = e.target.closest('.song-row');
+    if (openRow && openRow !== row) closeOpen();
+    if (!row || editing || e.target.closest('.swipe-del') || (e.pointerType === 'mouse' && e.button)) return;
+    swipe = { row, x0: e.clientX, y0: e.clientY, base: row === openRow ? -REVEAL : 0, dx: 0, dir: null, id: e.pointerId };
+  });
+  root.addEventListener('pointermove', (e) => {
+    if (!swipe || e.pointerId !== swipe.id) return;
+    const dx = e.clientX - swipe.x0;
+    const dy = e.clientY - swipe.y0;
+    if (!swipe.dir && Math.hypot(dx, dy) > 8) swipe.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    if (swipe.dir !== 'x') return;
+    swipe.dx = dx;
+    const x = Math.min(0, Math.max(-REVEAL * 1.4, swipe.base + dx));
+    slide(swipe.row, x, false);
+  });
+  const endSwipe = () => {
+    if (!swipe) return;
+    const { row, base, dx, dir } = swipe;
+    swipe = null;
+    if (dir !== 'x') return;
+    swallowClick = true; // a swipe is not a tap on the song
+    setTimeout(() => (swallowClick = false), 50);
+    if (base + dx < -REVEAL / 2) {
+      slide(row, -REVEAL, true);
+      openRow = row;
+    } else {
+      slide(row, 0, true);
+      if (openRow === row) openRow = null;
+    }
+  };
+  root.addEventListener('pointerup', endSwipe);
+  root.addEventListener('pointercancel', () => {
+    if (swipe) slide(swipe.row, swipe.base, true);
+    swipe = null;
+  });
+  root.addEventListener(
+    'click',
+    (e) => {
+      if (swallowClick) {
+        e.stopPropagation();
+        e.preventDefault();
+        swallowClick = false;
+        return;
+      }
+      // tapping a song while another shows Delete just closes that
+      if (openRow && !e.target.closest('.swipe-del')) {
+        e.stopPropagation();
+        closeOpen();
+      }
+    },
+    true,
+  );
+
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -79,10 +151,11 @@ export function mountLibrary(root, app) {
     else if (b.dataset.del) {
       const s = app.songs.find((x) => x.id === b.dataset.del);
       if (s && (await confirmDialog(`Delete "${s.title}" and your edits to it? This can't be undone.`))) {
+        openRow = null;
         app.removeSong(s.id);
         if (!app.songs.length) editing = false;
         render();
-      }
+      } else closeOpen();
     } else if (b.dataset.act === 'edit') {
       editing = !editing;
       render();
