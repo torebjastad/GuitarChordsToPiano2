@@ -531,8 +531,14 @@ export function openImport(app, preset = '') {
       clearTimeout(searchTimer);
       lastQuery = '';
       runSearch();
+      searchInput.blur(); // the keyboard's Search key: put the keyboard away to show the results
     }
   });
+  // scrolling the results puts the keyboard away, as elsewhere on iPhone
+  const putKeyboardAway = (e) => {
+    if (document.activeElement === searchInput && !e.target.closest('input')) searchInput.blur();
+  };
+  sh.body.addEventListener('touchmove', putKeyboardAway, { passive: true });
 
   const goPaste = () => {
     const text = q('[data-text]').value;

@@ -38,11 +38,32 @@ export function openSheet({ title = '', className = '', onClose } = {}) {
   document.body.appendChild(root);
   sheetDepth++;
   const sheet = root.querySelector('.sheet');
+
+  // On iPhone the keyboard covers the bottom of the page without making it
+  // smaller, so a sheet pinned to the bottom would hide behind it. Follow the
+  // visible area instead, so everything in the sheet can always be reached.
+  const vv = window.visualViewport;
+  const fit = () => {
+    root.style.top = `${vv.offsetTop}px`;
+    root.style.height = `${vv.height}px`;
+    root.style.bottom = 'auto';
+    root.classList.toggle('kb-open', window.innerHeight - vv.height > 120);
+  };
+  if (vv) {
+    vv.addEventListener('resize', fit);
+    vv.addEventListener('scroll', fit);
+    fit();
+  }
+
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
     sheetDepth--;
+    if (vv) {
+      vv.removeEventListener('resize', fit);
+      vv.removeEventListener('scroll', fit);
+    }
     root.classList.remove('open');
     document.removeEventListener('keydown', onKey, true);
     setTimeout(() => root.remove(), 320);
