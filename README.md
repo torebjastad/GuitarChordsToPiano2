@@ -18,12 +18,12 @@ The server prints a **Network** address as well, such as `http://192.168.1.20:51
 
 Tap **Add a song**:
 
-- **Search** (the default): type a song or artist. Legato searches Ultimate Guitar and lists the free *Chords* versions, most-rated first. Versions of the same song are grouped: tap a song to expand its versions; tap a result to preview it (title, key, capo, tempo, the chords it uses and the whole sheet) and add it from there, or tap **+** to add it straight away. A link opens the full search on Ultimate Guitar in a new tab.
+- **Search** (the default): type a song or artist. Legato searches Ultimate Guitar and lists the free *Chords* versions, most-rated first. Versions of the same song are grouped: tap a song to expand its versions, and **More songs** at the bottom loads the next batch; tap a result to preview it (title, key, capo, tempo, the chords it uses and the whole sheet) and add it from there (✕ goes back to the results), or tap **+** to add it straight away. A link opens the full search on Ultimate Guitar in a new tab.
 - **Link:** paste the address of a Chords page on Ultimate Guitar (the paste button reads your clipboard).
 - **Paste text:** any chord sheet: chords over lyrics, Ultimate Guitar markup, or ChordPro (`[Am]like this`). Title, artist and capo are picked up when they're in the text.
 - **Other ways:** a "Send to Legato" bookmarklet for the Ultimate Guitar page itself, and an import-server setting for copies hosted without one.
 
-Search and links go through the app's own small endpoint, `/api/ug` (`?q=` searches, `?url=` fetches a tab), in `server.js` locally and `api/ug.js` on Vercel. It only talks to `ultimate-guitar.com`, so it can't be used as an open proxy.
+Search and links go through the app's own small endpoint, `/api/ug` (`?q=` searches, with `&page=` for the next batch; `?url=` fetches a tab), in `server.js` locally and `api/ug.js` on Vercel. It only talks to `ultimate-guitar.com`, so it can't be used as an open proxy.
 
 Ultimate Guitar has no time-signature field, but most chord pages carry the contributor's strumming pattern: a tempo, eighths or sixteenths, and whether the feel is triplet. Legato reads the time signature and tempo from that (triplet strumming means compound time such as 6/8), or from `{time: 6/8}` and `{tempo: 118}` in pasted ChordPro. You can always change them in the tempo sheet, and songs imported earlier have a button there to read them from the tab.
 

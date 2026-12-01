@@ -66,12 +66,13 @@ export async function importFromUrl(input, settings) {
   throw Object.assign(new Error("Couldn't fetch that page from here."), { code: 'NO_ROUTE', details: errors });
 }
 
-/** Search Ultimate Guitar through the import server: [{ title, artist, version, rating, votes, url }]. */
-export async function searchUG(query, settings) {
+/** Search Ultimate Guitar through the import server: { results: [{ title, artist, version, rating, votes, url }], more }. */
+export async function searchUG(query, settings, page = 1) {
   const custom = (settings.proxy || IMPORT_SERVER || '').trim();
   const ep = custom || new URL('api/ug', location.href).href;
   const u = new URL(ep);
   u.searchParams.set('q', query);
+  if (page > 1) u.searchParams.set('page', page);
   let r;
   try {
     r = await fetch(u.href, { signal: AbortSignal.timeout(16000) });
@@ -80,7 +81,7 @@ export async function searchUG(query, settings) {
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Search answered ${r.status}`);
-  return j.results || [];
+  return { results: j.results || [], more: !!j.more };
 }
 
 /** Bookmarklet: run it on an Ultimate Guitar page to send the song to this app. */

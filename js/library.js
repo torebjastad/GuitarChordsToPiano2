@@ -380,7 +380,16 @@ export function mountLibrary(root, app) {
 }
 
 export function openImport(app, preset = '') {
-  const sh = openSheet({ title: 'Add a song', className: 'import' });
+  // while a search result is being previewed, closing goes back to the results
+  const sh = openSheet({
+    title: 'Add a song',
+    className: 'import',
+    beforeClose: () => {
+      if (!previewing) return true;
+      closePreview();
+      return false;
+    },
+  });
   const appUrl = location.origin + location.pathname;
   const bm = bookmarklet(appUrl);
   const UG = 'https://www.ultimate-guitar.com/';
@@ -567,44 +576,34 @@ export function openImport(app, preset = '') {
       .trim();
   let searchTimer = 0;
   let lastQuery = '';
-  const runSearch = async () => {
-    const text = searchInput.value.trim();
-    if (text === lastQuery) return;
-    lastQuery = text;
-    const list = q('.ug-results');
-    if (text.length < 3) {
-      list.innerHTML = '';
-      status('search', '');
-      q('[data-search-hint]').hidden = false;
-      return;
-    }
-    status('search', '<span class="spinner"></span>Searching…');
-    try {
-      const found = await searchUG(text, app.settings);
-      if (text !== lastQuery) return; // a newer search is on its way
-      q('[data-search-hint]').hidden = !!found.length;
-      status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
-      // one group per song (same title and artist), most popular song first
-      const groups = new Map();
-      for (const r of found) {
-        const k = `${norm(r.artist)}|${norm(r.title)}`;
-        if (!groups.has(k)) groups.set(k, []);
-        groups.get(k).push(r);
-      }
-      const all = [...groups.values()];
-      const ratingOf = (r) => (r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : '');
-      const row = (r, inGroup, groupTitle = '') => `<li class="ug-row${inGroup ? ' in-group' : ''}"><button class="ug-hit" data-preview-url="${esc(r.url)}" aria-label="Preview ${esc(r.title)} by ${esc(r.artist)}, version ${r.version}">
+  // results so far: one group per song (same title and artist), in the order
+  // they first came in, so loading more never moves what is already listed
+  const res = { groups: new Map(), open: new Set(), page: 1, more: false, loading: false };
+  const ratingOf = (r) => (r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : '');
+  const row = (r, inGroup, groupTitle = '') => `<li class="ug-row${inGroup ? ' in-group' : ''}"><button class="ug-hit" data-preview-url="${esc(r.url)}" aria-label="Preview ${esc(r.title)} by ${esc(r.artist)}, version ${r.version}">
             ${inGroup ? '' : `<span class="ug-t">${esc(r.title)}</span><span class="ug-a">${esc(r.artist)}</span>`}
             <span class="ug-m">${inGroup && r.title.trim().toLowerCase() !== groupTitle.trim().toLowerCase() ? `${esc(r.title)} · ` : ''}Version ${r.version}${ratingOf(r)}</span>
             <span class="ug-peek">Preview</span>
           </button><button class="ug-add" data-add-url="${esc(r.url)}" aria-label="Add ${esc(r.title)}, version ${r.version}">${icon('plus')}</button></li>`;
-      list.innerHTML = all
-        .map((vs, gi) => {
-          if (vs.length === 1) return row(vs[0], false);
-          const open = all.length === 1; // a single song: show its versions straight away
-          const top = vs[0];
-          const total = vs.reduce((n, r) => n + r.votes, 0);
-          return `<li class="ug-group${open ? ' open' : ''}">
+  const addResults = (found) => {
+    for (const r of found) {
+      const k = `${norm(r.artist)}|${norm(r.title)}`;
+      if (!res.groups.has(k)) res.groups.set(k, []);
+      const vs = res.groups.get(k);
+      if (!vs.some((v) => v.url === r.url)) vs.push(r);
+    }
+    for (const vs of res.groups.values()) vs.sort((a, b) => b.votes - a.votes);
+  };
+  const renderResults = (text) => {
+    const all = [...res.groups];
+    const list = q('.ug-results');
+    list.innerHTML = all
+      .map(([k, vs], gi) => {
+        if (vs.length === 1) return row(vs[0], false);
+        const open = res.open.has(k) || all.length === 1; // a single song: show its versions straight away
+        const top = vs[0];
+        const total = vs.reduce((n, r) => n + r.votes, 0);
+        return `<li class="ug-group${open ? ' open' : ''}" data-key="${esc(k)}">
             <button class="ug-g-head" data-toggle-group aria-expanded="${open}" aria-controls="ug-g-${gi}">
               <span class="ug-t">${esc(top.title)}</span>
               <span class="ug-a">${esc(top.artist)}</span>
@@ -613,13 +612,63 @@ export function openImport(app, preset = '') {
             </button>
             <ul class="ug-versions" id="ug-g-${gi}"${open ? '' : ' hidden'}>${vs.map((r) => row(r, true, top.title)).join('')}</ul>
           </li>`;
-        })
-        .join('');
-      if (found.length) list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
+      })
+      .join('');
+    if (!all.length) return;
+    if (res.more) list.insertAdjacentHTML('beforeend', `<li class="ug-load"><button class="btn ghost wide" data-more-results>More songs</button></li>`);
+    list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
+  };
+
+  const runSearch = async () => {
+    const text = searchInput.value.trim();
+    if (text === lastQuery) return;
+    lastQuery = text;
+    const list = q('.ug-results');
+    res.groups.clear();
+    res.open.clear();
+    res.page = 1;
+    res.more = false;
+    if (text.length < 3) {
+      list.innerHTML = '';
+      status('search', '');
+      q('[data-search-hint]').hidden = false;
+      return;
+    }
+    status('search', '<span class="spinner"></span>Searching…');
+    try {
+      const { results: found, more } = await searchUG(text, app.settings);
+      if (text !== lastQuery) return; // a newer search is on its way
+      q('[data-search-hint]').hidden = !!found.length;
+      status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
+      res.more = more;
+      addResults(found);
+      renderResults(text);
     } catch (e) {
       if (text !== lastQuery) return;
       list.innerHTML = '';
       status('search', esc(e.message), 'err');
+    }
+  };
+  const loadMore = async (btn) => {
+    if (res.loading) return;
+    const text = lastQuery;
+    res.loading = true;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>Loading more songs…';
+    try {
+      const { results: found, more } = await searchUG(text, app.settings, res.page + 1);
+      if (text !== lastQuery) return;
+      res.page++;
+      res.more = more && found.length > 0;
+      addResults(found);
+      renderResults(text);
+    } catch (e) {
+      if (text !== lastQuery) return;
+      btn.disabled = false;
+      btn.textContent = 'More songs';
+      toast(e.message);
+    } finally {
+      res.loading = false;
     }
   };
   searchInput.addEventListener('input', () => {
@@ -671,10 +720,13 @@ export function openImport(app, preset = '') {
     else if (b.hasAttribute('data-toggle-group')) {
       const g = b.closest('.ug-group');
       const open = !g.classList.contains('open');
+      if (open) res.open.add(g.dataset.key);
+      else res.open.delete(g.dataset.key);
       g.classList.toggle('open', open);
       b.setAttribute('aria-expanded', open);
       g.querySelector('.ug-versions').hidden = !open;
-    } else if (b.dataset.previewUrl) showPreview(b.dataset.previewUrl);
+    } else if (b.hasAttribute('data-more-results')) loadMore(b);
+    else if (b.dataset.previewUrl) showPreview(b.dataset.previewUrl);
     else if (b.hasAttribute('data-pv-back')) closePreview();
     else if (b.hasAttribute('data-pv-add')) addFrom(previewing, 'search', b);
     else if (b.dataset.addUrl) addFrom(b.dataset.addUrl, 'search', b);

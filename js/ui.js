@@ -25,8 +25,34 @@ export function chordHTML(name) {
 
 let sheetDepth = 0;
 
+// While a sheet is open the page behind it must not scroll. On iPhone a swipe
+// on a sheet with nothing to scroll otherwise moves the song list underneath,
+// so the page is pinned in place (and put back where it was afterwards).
+let pinned = null;
+function pinPage() {
+  const b = document.body;
+  if (pinned || getComputedStyle(b).position === 'fixed') return; // the player is pinned already
+  pinned = { y: window.scrollY, style: b.getAttribute('style') || '' };
+  b.style.position = 'fixed';
+  b.style.top = `-${pinned.y}px`;
+  b.style.left = '0';
+  b.style.right = '0';
+}
+function unpinPage() {
+  if (!pinned) return;
+  const { y, style } = pinned;
+  pinned = null;
+  if (style) document.body.setAttribute('style', style);
+  else document.body.removeAttribute('style');
+  window.scrollTo(0, y);
+}
+
 /** Bottom sheet on phones, centred panel on large screens. */
-export function openSheet({ title = '', className = '', onClose } = {}) {
+/**
+ * beforeClose: called when the person dismisses the sheet (✕, Esc, tapping
+ * outside, swiping down); return false to keep it open, e.g. to step back a level.
+ */
+export function openSheet({ title = '', className = '', onClose, beforeClose } = {}) {
   const root = document.createElement('div');
   root.className = `sheet-root ${className}`;
   root.innerHTML = `<div class="sheet-backdrop"></div>
@@ -36,6 +62,7 @@ export function openSheet({ title = '', className = '', onClose } = {}) {
       <div class="sheet-body"></div>
     </div>`;
   document.body.appendChild(root);
+  if (!sheetDepth) pinPage();
   sheetDepth++;
   const sheet = root.querySelector('.sheet');
 
@@ -60,6 +87,7 @@ export function openSheet({ title = '', className = '', onClose } = {}) {
     if (closed) return;
     closed = true;
     sheetDepth--;
+    if (!sheetDepth) unpinPage();
     if (vv) {
       vv.removeEventListener('resize', fit);
       vv.removeEventListener('scroll', fit);
@@ -69,15 +97,19 @@ export function openSheet({ title = '', className = '', onClose } = {}) {
     setTimeout(() => root.remove(), 320);
     if (onClose) onClose();
   };
+  const dismiss = () => {
+    if (beforeClose && beforeClose() === false) return;
+    close();
+  };
   const onKey = (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation();
-      close();
+      dismiss();
     }
   };
   document.addEventListener('keydown', onKey, true);
-  root.querySelector('.sheet-backdrop').addEventListener('click', close);
-  root.querySelector('[data-close]').addEventListener('click', close);
+  root.querySelector('.sheet-backdrop').addEventListener('click', dismiss);
+  root.querySelector('[data-close]').addEventListener('click', dismiss);
 
   // drag the grip/header down to dismiss
   const head = root.querySelector('.sheet-head');
@@ -101,7 +133,7 @@ export function openSheet({ title = '', className = '', onClose } = {}) {
     y0 = null;
     sheet.style.transition = '';
     sheet.style.transform = '';
-    if (dy > 90) close();
+    if (dy > 90) dismiss();
   };
   for (const el of [head, grip]) {
     el.addEventListener('pointerdown', down);
