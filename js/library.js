@@ -11,6 +11,7 @@ import { songKey, listPublic, groupBySong, getArrangement, fitEdits, countUse } 
 import { heroArt } from './art.js';
 import { renderLyrics } from './lyrics.js';
 import { timingFromText } from './meter.js';
+import { recentSearches, cachedSearch, noteResults, rememberSearch, forgetSearch, clearSearches } from './search-history.js';
 
 const summaryCache = new Map();
 function summary(song) {
@@ -408,6 +409,7 @@ export function openImport(app, preset = '') {
       <label class="field"><span>Search Ultimate Guitar</span>
         <input type="search" data-q enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Song title, artist or both">
       </label>
+      <div class="ug-recent" hidden></div>
       <p class="imp-status" role="status"></p>
       <ul class="ug-results" aria-live="polite"></ul>
       <p class="imp-hint" data-search-hint>Shows the free <b>Chords</b> versions, most popular first. Can't find it? Look on ${ugLink('', 'Ultimate Guitar')} and use <b>Link</b>.</p>
@@ -619,6 +621,24 @@ export function openImport(app, preset = '') {
     list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
   };
 
+  // recent searches, shown while the search field is empty
+  const renderRecent = () => {
+    const box = q('.ug-recent');
+    const recent = searchInput.value.trim() ? [] : recentSearches();
+    box.hidden = !recent.length;
+    box.innerHTML = recent.length
+      ? `<div class="ug-recent-head"><span>Recent searches</span><button class="ug-recent-clear" data-clear-recent>Clear</button></div>
+        <ul>${recent
+          .map(
+            (r) => `<li><button class="ug-recent-q" data-recent-q="${esc(r.q)}">${icon('reset')}<span>${esc(r.q)}</span></button><button class="ug-recent-x" data-forget-q="${esc(r.q)}" aria-label="Remove ${esc(r.q)} from recent searches">${icon('close')}</button></li>`,
+          )
+          .join('')}</ul>`
+      : '';
+  };
+  // the search counts as one to remember once it is used (Search pressed, or a result opened)
+  const remember = () => lastQuery && rememberSearch(lastQuery);
+  const allResults = () => [...res.groups.values()].flat();
+
   const runSearch = async () => {
     const text = searchInput.value.trim();
     if (text === lastQuery) return;
@@ -632,17 +652,27 @@ export function openImport(app, preset = '') {
       list.innerHTML = '';
       status('search', '');
       q('[data-search-hint]').hidden = false;
+      renderRecent();
       return;
     }
+    q('.ug-recent').hidden = true;
+    const showFound = (found, more, page = 1) => {
+      q('[data-search-hint]').hidden = !!found.length;
+      status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
+      res.page = page;
+      res.more = more;
+      addResults(found);
+      renderResults(text);
+    };
+    // searched recently: show those results straight away
+    const saved = cachedSearch(text);
+    if (saved) return showFound(saved.results, saved.more, saved.page);
     status('search', '<span class="spinner"></span>Searching…');
     try {
       const { results: found, more } = await searchUG(text, app.settings);
       if (text !== lastQuery) return; // a newer search is on its way
-      q('[data-search-hint]').hidden = !!found.length;
-      status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
-      res.more = more;
-      addResults(found);
-      renderResults(text);
+      showFound(found, more);
+      noteResults(text, { results: found, page: 1, more });
     } catch (e) {
       if (text !== lastQuery) return;
       list.innerHTML = '';
@@ -662,6 +692,7 @@ export function openImport(app, preset = '') {
       res.more = more && found.length > 0;
       addResults(found);
       renderResults(text);
+      noteResults(text, { results: allResults(), page: res.page, more: res.more });
     } catch (e) {
       if (text !== lastQuery) return;
       btn.disabled = false;
@@ -680,6 +711,7 @@ export function openImport(app, preset = '') {
       clearTimeout(searchTimer);
       lastQuery = '';
       runSearch();
+      remember();
       searchInput.blur(); // the keyboard's Search key: put the keyboard away to show the results
     }
   });
@@ -716,7 +748,21 @@ export function openImport(app, preset = '') {
     }
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
+    if (b.closest('.ug-results')) remember(); // opening, previewing or adding a result keeps the search
     if (b.dataset.tab) setTab(b.dataset.tab);
+    else if (b.dataset.recentQ !== undefined) {
+      searchInput.value = b.dataset.recentQ;
+      clearTimeout(searchTimer);
+      lastQuery = '';
+      runSearch();
+      remember();
+    } else if (b.dataset.forgetQ !== undefined) {
+      forgetSearch(b.dataset.forgetQ);
+      renderRecent();
+    } else if (b.hasAttribute('data-clear-recent')) {
+      clearSearches();
+      renderRecent();
+    }
     else if (b.hasAttribute('data-toggle-group')) {
       const g = b.closest('.ug-group');
       const open = !g.classList.contains('open');
@@ -767,6 +813,7 @@ export function openImport(app, preset = '') {
     const capo = /\bcapo\b[^\d\n]{0,16}?(\d{1,2})/i.exec(text); // "Capo 2", "Capo: 2", "Capo on 2nd fret"
     if (capo && q('[data-capo]').value === '0') q('[data-capo]').value = capo[1];
   });
+  renderRecent();
   if (preset) {
     setTab('link');
     goLink();
