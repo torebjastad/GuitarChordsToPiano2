@@ -9,6 +9,8 @@ import { openAccount, cloudBadge } from './account.js';
 import { onCloudChange, cloudConfigured, currentUser } from './cloud.js';
 import { songKey, listPublic, groupBySong, getArrangement, fitEdits, countUse } from './public.js';
 import { heroArt } from './art.js';
+import { renderLyrics } from './lyrics.js';
+import { timingFromText } from './meter.js';
 
 const summaryCache = new Map();
 function summary(song) {
@@ -393,12 +395,15 @@ export function openImport(app, preset = '') {
     </div>
 
     <div class="imp-pane" data-pane="search">
+      <div class="ug-list-view">
       <label class="field"><span>Search Ultimate Guitar</span>
         <input type="search" data-q enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Song title, artist or both">
       </label>
       <p class="imp-status" role="status"></p>
       <ul class="ug-results" aria-live="polite"></ul>
       <p class="imp-hint" data-search-hint>Shows the free <b>Chords</b> versions, most popular first. Can't find it? Look on ${ugLink('', 'Ultimate Guitar')} and use <b>Link</b>.</p>
+      </div>
+      <div class="ug-preview" hidden></div>
     </div>
 
     <div class="imp-pane" data-pane="link" hidden>
@@ -445,7 +450,8 @@ export function openImport(app, preset = '') {
     requestAnimationFrame(() => (t === 'search' ? searchInput : t === 'link' ? urlInput : q('[data-text]')).focus());
   };
   const status = (pane, msg, kind = '') => {
-    const el = sh.body.querySelector(`[data-pane="${pane}"] .imp-status`);
+    const pv = pane === 'search' && sh.body.querySelector('.ug-preview:not([hidden]) .pv-bar .imp-status');
+    const el = pv || sh.body.querySelector(`[data-pane="${pane}"] .imp-status`);
     el.className = `imp-status ${kind}`;
     el.innerHTML = msg;
   };
@@ -467,12 +473,23 @@ export function openImport(app, preset = '') {
       'err',
     );
 
-  // ---- add from a link (also used by search results)
+  // songs already fetched (by a preview), so adding one doesn't fetch it again
+  const fetched = new Map();
+  const fetchSong = (url) => {
+    if (!fetched.has(url)) {
+      const p = importFromUrl(url, app.settings);
+      fetched.set(url, p);
+      p.catch(() => fetched.delete(url));
+    }
+    return fetched.get(url);
+  };
+
+  // ---- add from a link (also used by search results and the preview)
   const addFrom = async (url, pane, btn) => {
     if (btn) btn.disabled = true;
     status(pane, '<span class="spinner"></span>Fetching the song…');
     try {
-      finish(await importFromUrl(url, app.settings), 'ug');
+      finish(await fetchSong(url), 'ug');
     } catch (e) {
       if (e.code === 'NO_ROUTE') noServer(pane);
       else status(pane, esc(e.message), 'err');
@@ -483,6 +500,61 @@ export function openImport(app, preset = '') {
     const v = urlInput.value.trim();
     if (!v) return status('link', 'Paste a link first.', 'err');
     addFrom(v, 'link', q('[data-go-link]'));
+  };
+
+  // ---- preview a search result before adding it
+  const listView = q('.ug-list-view');
+  const preview = q('.ug-preview');
+  let listScroll = 0;
+  let previewing = '';
+  const closePreview = () => {
+    previewing = '';
+    preview.hidden = true;
+    preview.innerHTML = '';
+    listView.hidden = false;
+    sh.body.scrollTop = listScroll;
+  };
+  const showPreview = async (url) => {
+    previewing = url;
+    listScroll = sh.body.scrollTop;
+    searchInput.blur();
+    listView.hidden = true;
+    preview.hidden = false;
+    const back = `<button class="btn ghost small pv-back" data-pv-back>${icon('back')}Results</button>`;
+    preview.innerHTML = `${back}<p class="imp-status" role="status"><span class="spinner"></span>Fetching the song…</p>`;
+    sh.body.scrollTop = 0;
+    let data;
+    try {
+      data = await fetchSong(url);
+    } catch (e) {
+      if (previewing !== url) return;
+      preview.innerHTML = `${back}<p class="imp-status err" role="status">${e.code === 'NO_ROUTE' ? "Couldn't fetch that song: this copy of Legato has no import server." : esc(e.message)}</p>`;
+      return;
+    }
+    if (previewing !== url) return; // went back, or opened another one
+    const parsed = parseSong(data.content);
+    const chords = [...new Set(parsed.events.map((e) => e.name))];
+    const tm = data.timing || timingFromText(data.content);
+    const facts = [
+      data.key && `Key ${esc(data.key)}`,
+      data.capo ? `Capo ${data.capo}` : 'No capo',
+      tm && tm.meter && esc(tm.meter),
+      tm && tm.bpm && `${tm.bpm} BPM`,
+      `${parsed.events.length} chord changes`,
+    ].filter(Boolean);
+    preview.innerHTML = `${back}
+      <div class="pv-head">
+        <h3 class="pv-t">${esc(data.title || 'Untitled song')}</h3>
+        <p class="pv-a">${esc(data.artist)}</p>
+        <p class="pv-m">${facts.join(' · ')}</p>
+      </div>
+      ${chords.length ? `<div class="pv-chords" aria-label="Chords in this song">${chords.map((c) => `<span class="pv-chip">${chordHTML(c)}</span>`).join('')}</div>` : ''}
+      ${parsed.events.length ? '<div class="pv-sheet"></div>' : '<p class="imp-status err">No chords found in this version. Try another one.</p>'}
+      <div class="pv-bar">
+        <p class="imp-status" role="status"></p>
+        <button class="btn primary wide" data-pv-add ${parsed.events.length ? '' : 'disabled'}>${icon('plus')}Add song</button>
+      </div>`;
+    if (parsed.events.length) renderLyrics(preview.querySelector('.pv-sheet'), parsed, parsed.events.map((e) => e.name));
   };
 
   // ---- search
@@ -507,12 +579,12 @@ export function openImport(app, preset = '') {
       status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
       list.innerHTML = found
         .map(
-          (r) => `<li><button class="ug-hit" data-add-url="${esc(r.url)}">
+          (r) => `<li class="ug-row"><button class="ug-hit" data-preview-url="${esc(r.url)}" aria-label="Preview ${esc(r.title)} by ${esc(r.artist)}">
             <span class="ug-t">${esc(r.title)}</span>
             <span class="ug-a">${esc(r.artist)}</span>
             <span class="ug-m">Version ${r.version}${r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : ''}</span>
-            <span class="ug-add">${icon('plus')}</span>
-          </button></li>`,
+            <span class="ug-peek">Preview</span>
+          </button><button class="ug-add" data-add-url="${esc(r.url)}" aria-label="Add ${esc(r.title)}">${icon('plus')}</button></li>`,
         )
         .join('');
       if (found.length) list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
@@ -568,6 +640,9 @@ export function openImport(app, preset = '') {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.tab) setTab(b.dataset.tab);
+    else if (b.dataset.previewUrl) showPreview(b.dataset.previewUrl);
+    else if (b.hasAttribute('data-pv-back')) closePreview();
+    else if (b.hasAttribute('data-pv-add')) addFrom(previewing, 'search', b);
     else if (b.dataset.addUrl) addFrom(b.dataset.addUrl, 'search', b);
     else if (b.hasAttribute('data-go-link')) goLink();
     else if (b.hasAttribute('data-go-paste')) goPaste();

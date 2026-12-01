@@ -18,7 +18,7 @@ The server prints a **Network** address as well, such as `http://192.168.1.20:51
 
 Tap **Add a song**:
 
-- **Search** (the default): type a song or artist. Legato searches Ultimate Guitar and lists the free *Chords* versions, most-rated first; tap one to add it. A link opens the full search on Ultimate Guitar in a new tab.
+- **Search** (the default): type a song or artist. Legato searches Ultimate Guitar and lists the free *Chords* versions, most-rated first; tap a result to preview it (title, key, capo, tempo, the chords it uses and the whole sheet) and add it from there, or tap **+** to add it straight away. A link opens the full search on Ultimate Guitar in a new tab.
 - **Link:** paste the address of a Chords page on Ultimate Guitar (the paste button reads your clipboard).
 - **Paste text:** any chord sheet: chords over lyrics, Ultimate Guitar markup, or ChordPro (`[Am]like this`). Title, artist and capo are picked up when they're in the text.
 - **Other ways:** a "Send to Legato" bookmarklet for the Ultimate Guitar page itself, and an import-server setting for copies hosted without one.
