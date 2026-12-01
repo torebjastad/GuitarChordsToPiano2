@@ -2135,7 +2135,8 @@ code {
 @media (orientation: landscape) and (max-height: 520px) {
   .player {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+    /* the keyboards take whatever height is left, so the timeline never runs into the controls */
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto;
     grid-template-areas: 'head lyrics' 'overview lyrics' 'stage lyrics' 'lane lyrics' 'transport transport';
   }
   .p-head {
@@ -2151,18 +2152,19 @@ code {
   .now-name {
     font-size: 36px;
   }
-  .kb-rh {
-    height: 22vh;
-  }
-  .kb-lh {
-    height: 18vh;
-  }
   .stage {
     gap: 5px;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .kb-rh,
+  .kb-lh {
+    height: auto;
+    min-height: 0;
   }
   .lane {
     height: 30px;
-    margin-top: 4px;
+    margin: 6px 0 0;
   }
   .blk {
     font-size: 13px;
