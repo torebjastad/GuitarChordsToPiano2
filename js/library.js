@@ -558,6 +558,13 @@ export function openImport(app, preset = '') {
   };
 
   // ---- search
+  // "The Scientist" and "the scientist (ver 2)" are the same song
+  const norm = (t) =>
+    String(t || '')
+      .toLowerCase()
+      .replace(/\(.*?\)|\[.*?\]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
   let searchTimer = 0;
   let lastQuery = '';
   const runSearch = async () => {
@@ -577,15 +584,36 @@ export function openImport(app, preset = '') {
       if (text !== lastQuery) return; // a newer search is on its way
       q('[data-search-hint]').hidden = !!found.length;
       status('search', found.length ? '' : `No free Chords versions found. Try other words, or look on ${ugLink(text, 'Ultimate Guitar')}.`);
-      list.innerHTML = found
-        .map(
-          (r) => `<li class="ug-row"><button class="ug-hit" data-preview-url="${esc(r.url)}" aria-label="Preview ${esc(r.title)} by ${esc(r.artist)}">
-            <span class="ug-t">${esc(r.title)}</span>
-            <span class="ug-a">${esc(r.artist)}</span>
-            <span class="ug-m">Version ${r.version}${r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : ''}</span>
+      // one group per song (same title and artist), most popular song first
+      const groups = new Map();
+      for (const r of found) {
+        const k = `${norm(r.artist)}|${norm(r.title)}`;
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(r);
+      }
+      const all = [...groups.values()];
+      const ratingOf = (r) => (r.votes ? ` · ★ ${r.rating.toFixed(1)} · ${r.votes.toLocaleString()} ratings` : '');
+      const row = (r, inGroup, groupTitle = '') => `<li class="ug-row${inGroup ? ' in-group' : ''}"><button class="ug-hit" data-preview-url="${esc(r.url)}" aria-label="Preview ${esc(r.title)} by ${esc(r.artist)}, version ${r.version}">
+            ${inGroup ? '' : `<span class="ug-t">${esc(r.title)}</span><span class="ug-a">${esc(r.artist)}</span>`}
+            <span class="ug-m">${inGroup && r.title.trim().toLowerCase() !== groupTitle.trim().toLowerCase() ? `${esc(r.title)} · ` : ''}Version ${r.version}${ratingOf(r)}</span>
             <span class="ug-peek">Preview</span>
-          </button><button class="ug-add" data-add-url="${esc(r.url)}" aria-label="Add ${esc(r.title)}">${icon('plus')}</button></li>`,
-        )
+          </button><button class="ug-add" data-add-url="${esc(r.url)}" aria-label="Add ${esc(r.title)}, version ${r.version}">${icon('plus')}</button></li>`;
+      list.innerHTML = all
+        .map((vs, gi) => {
+          if (vs.length === 1) return row(vs[0], false);
+          const open = all.length === 1; // a single song: show its versions straight away
+          const top = vs[0];
+          const total = vs.reduce((n, r) => n + r.votes, 0);
+          return `<li class="ug-group${open ? ' open' : ''}">
+            <button class="ug-g-head" data-toggle-group aria-expanded="${open}" aria-controls="ug-g-${gi}">
+              <span class="ug-t">${esc(top.title)}</span>
+              <span class="ug-a">${esc(top.artist)}</span>
+              <span class="ug-m">${vs.length} versions${total ? ` · ${total.toLocaleString()} ratings` : ''}</span>
+              <span class="ug-chev">${icon('back')}</span>
+            </button>
+            <ul class="ug-versions" id="ug-g-${gi}"${open ? '' : ' hidden'}>${vs.map((r) => row(r, true, top.title)).join('')}</ul>
+          </li>`;
+        })
         .join('');
       if (found.length) list.insertAdjacentHTML('beforeend', `<li class="ug-more">Not the one? ${ugLink(text, 'See all versions on Ultimate Guitar')}</li>`);
     } catch (e) {
@@ -640,7 +668,13 @@ export function openImport(app, preset = '') {
     const b = e.target.closest('button');
     if (!b || b.disabled) return;
     if (b.dataset.tab) setTab(b.dataset.tab);
-    else if (b.dataset.previewUrl) showPreview(b.dataset.previewUrl);
+    else if (b.hasAttribute('data-toggle-group')) {
+      const g = b.closest('.ug-group');
+      const open = !g.classList.contains('open');
+      g.classList.toggle('open', open);
+      b.setAttribute('aria-expanded', open);
+      g.querySelector('.ug-versions').hidden = !open;
+    } else if (b.dataset.previewUrl) showPreview(b.dataset.previewUrl);
     else if (b.hasAttribute('data-pv-back')) closePreview();
     else if (b.hasAttribute('data-pv-add')) addFrom(previewing, 'search', b);
     else if (b.dataset.addUrl) addFrom(b.dataset.addUrl, 'search', b);

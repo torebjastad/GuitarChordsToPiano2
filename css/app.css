@@ -2967,3 +2967,59 @@ code {
 .pv-bar .imp-status:empty {
   display: none;
 }
+
+/* ------------------------------------------------------------ add a song: versions grouped per song */
+.ug-group {
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.ug-g-head {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: 't chev' 'a chev' 'm chev';
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 12px;
+}
+.ug-chev {
+  grid-area: chev;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--text-2);
+}
+.ug-chev .ico {
+  width: 20px;
+  height: 20px;
+  transform: rotate(-90deg);
+  transition: transform 0.2s;
+}
+.ug-group.open .ug-chev .ico {
+  transform: rotate(90deg);
+}
+.ug-versions {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 4px;
+}
+.ug-row.in-group {
+  background: var(--surface);
+  border-radius: 10px;
+}
+.ug-row.in-group .ug-hit {
+  padding: 8px 12px;
+}
+.ug-row.in-group .ug-m {
+  margin-top: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ug-row.in-group .ug-add {
+  width: 30px;
+  height: 30px;
+}
