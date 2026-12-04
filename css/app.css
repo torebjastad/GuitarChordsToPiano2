@@ -1331,6 +1331,177 @@ code {
   background: var(--brass);
 }
 
+/* listening: the mic button, a line under the chord, and what it hears */
+.mic {
+  position: relative;
+  transition: background 0.2s, color 0.2s, box-shadow 0.08s;
+}
+.mic[aria-pressed='true'] {
+  color: var(--rh-ink);
+  background: var(--rh);
+}
+.is-listening .mic {
+  /* a ring that breathes with the input level */
+  box-shadow: 0 0 0 calc(var(--lvl, 0) * 7px) color-mix(in srgb, var(--rh) 30%, transparent);
+}
+.mic.starting {
+  animation: mic-wait 1s ease-in-out infinite;
+}
+@keyframes mic-wait {
+  50% {
+    opacity: 0.45;
+  }
+}
+[data-mode='auto'] .mic {
+  display: none;
+}
+.ear {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.ear:empty {
+  display: none;
+}
+.ear-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rh);
+  transform: scale(calc(0.55 + var(--lvl, 0) * 0.9));
+  transition: transform 0.08s;
+}
+.ear[data-state='starting'] .ear-dot,
+.ear[data-state='armed'] .ear-dot {
+  background: var(--text-3);
+  transform: none;
+}
+.ear[data-tone='miss'] {
+  color: var(--brass);
+}
+.ear[data-tone='miss'] .ear-dot {
+  background: var(--brass);
+}
+.ear[data-tone='ok'] {
+  color: var(--text);
+}
+.ear-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  padding: 3px 9px 3px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.ear-play .ico {
+  width: 14px;
+  height: 14px;
+}
+.heard-ok .now-name {
+  animation: heard 0.45s ease-out;
+}
+@keyframes heard {
+  0% {
+    transform: translateY(6px);
+    opacity: 0.2;
+    color: var(--rh);
+  }
+  60% {
+    color: var(--rh);
+  }
+  100% {
+    transform: none;
+    opacity: 1;
+  }
+}
+.ear-debug {
+  position: absolute;
+  z-index: 6;
+  right: 14px;
+  top: 86px;
+  width: min(300px, calc(100% - 28px));
+  padding: 10px 10px 8px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.ear-debug[hidden] {
+  display: none;
+}
+.eb-bars {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3px;
+  height: 64px;
+}
+.eb {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+.eb i {
+  display: block;
+  min-height: 1px;
+  border-radius: 3px 3px 0 0;
+  background: var(--text-3);
+  margin-bottom: 14px;
+  transition: height 0.1s;
+}
+.eb.req i {
+  background: var(--rh);
+}
+.eb.ok i {
+  background: color-mix(in srgb, var(--rh) 45%, var(--text-3));
+}
+.eb.no i {
+  background: var(--lh);
+}
+.eb b {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.eb.req b {
+  color: var(--text);
+}
+.eb-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  align-items: center;
+}
+.eb-info b {
+  color: var(--text);
+}
+.eb-save {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
 /* ================= SHEETS ================= */
 .sheet-root {
   position: fixed;

@@ -22,6 +22,10 @@ export const DEFAULT_SETTINGS = {
   metronome: false,
   metroVol: 0.6,
   countIn: true,
+  listen: false, // move on when the chord is played (Step mode)
+  listenSelf: false, // count Legato's own sound as playing (testing without a piano)
+  listenDebug: false, // show what the microphone hears
+  listenStrict: 'normal', // forgiving | normal | strict
   proxy: '',
   seeded: false,
   hints: {},

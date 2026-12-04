@@ -12,6 +12,8 @@ import { songKey, publish, unpublish } from './public.js';
 import { audio, Clock } from './audio.js';
 import { METERS, meterOf } from './meter.js';
 import { importFromUrl } from './importer.js';
+import { Ear, earSupported, targetFor } from './listen.js';
+import { NAMES, STRICTNESS } from './chord-detect.js';
 
 const isNC = (n) => /^N\.?C\.?$/i.test(n);
 const pretty = (n) => n.replace('#', '♯').replace(/([A-G])b/, '$1♭');
@@ -208,6 +210,7 @@ export function mountPlayer(root, song, app) {
         <button class="now" data-act="edit" aria-label="Edit voicing">
           <span class="now-name"></span>
           <span class="now-meta"></span>
+          <span class="ear" aria-live="polite"></span>
         </button>
         <button class="next-card" data-act="next-card" aria-label="Next chord">
           <span class="lbl">Next</span>
@@ -219,6 +222,7 @@ export function mountPlayer(root, song, app) {
       <div class="kb kb-rh" data-hand="rh"><svg></svg><span class="hand-tag">R</span><span class="rest">rest</span></div>
       <div class="kb kb-lh" data-hand="lh"><svg></svg><span class="hand-tag">L</span><span class="rest">rest</span></div>
       <div class="countin" aria-live="polite"></div>
+      <div class="ear-debug" hidden></div>
     </section>
     <div class="lane"><div class="lane-track"></div><div class="playhead"></div></div>
     <main class="lyrics"></main>
@@ -232,6 +236,7 @@ export function mountPlayer(root, song, app) {
       <button class="main-btn" data-act="main"><span class="mb-step">${icon('step')}<span>Next</span></span><span class="mb-play">${icon('play')}</span><span class="mb-pause">${icon('pause')}</span></button>
       <button class="icon-btn t-next" data-act="next" aria-label="Next chord">${icon('next')}</button>
       <div class="t-right">
+        ${earSupported() ? `<button class="icon-btn mic" data-act="listen" aria-pressed="false" aria-label="Listen to the piano">${icon('mic')}<i></i></button>` : ''}
         <button class="tempo-chip" data-act="tempo" aria-label="Tempo"><b></b><span>bpm</span></button>
         <button class="icon-btn metro" data-act="metro" aria-label="Metronome" aria-pressed="false">${icon('metronome')}</button>
       </div>
@@ -260,6 +265,9 @@ export function mountPlayer(root, song, app) {
     tempo: $('.tempo-chip b'),
     tempoUnit: $('.tempo-chip span'),
     metro: $('.metro'),
+    mic: $('.mic'),
+    ear: $('.ear'),
+    earDebug: $('.ear-debug'),
   };
 
   // ------------------------------------------------------------ header
@@ -448,6 +456,7 @@ export function mountPlayer(root, song, app) {
     drawHands(opts.animate !== false);
     highlightLyrics(opts.scroll !== false);
     laneMark();
+    earTarget();
     if (!S.playing) {
       laneSet(S.starts[i] || 0, true);
       setCountdown(null);
@@ -566,7 +575,7 @@ export function mountPlayer(root, song, app) {
     if (S.playing && !o.fromClock) {
       S.clock.jump(S.starts[i]);
       if (settings.playChords) playEvent(i);
-    } else if (!S.playing && o.sound && settings.playChords) playEvent(i);
+    } else if (!S.playing && o.sound && settings.playChords && !listening()) playEvent(i);
     if (changed || o.force) renderStage();
   }
 
@@ -586,6 +595,9 @@ export function mountPlayer(root, song, app) {
     els.player.dataset.mode = mode;
     app.touch(song);
     syncFree();
+    // listening moves you through the song in Step mode; Auto keeps its own time
+    if (mode === 'auto') earPause();
+    else if (settings.listen) earStart();
   }
 
   function onBeat(b, t) {
@@ -763,6 +775,7 @@ export function mountPlayer(root, song, app) {
     else if (act === 'next') go(S.idx + 1, { sound: true });
     else if (act === 'main') mainAction();
     else if (act === 'tempo') openTempo();
+    else if (act === 'listen') toggleListen();
     else if (act === 'metro') {
       settings.metronome = !settings.metronome;
       app.saveSettings();
@@ -838,7 +851,11 @@ export function mountPlayer(root, song, app) {
     } else if (k === 'ArrowLeft' || k === 'PageUp' || k === 'ArrowUp') {
       e.preventDefault();
       go(S.idx - 1, { sound: true });
-    } else if (k === 'e' || k === 'E') openEditor('rh');
+    } else if (k === 'p' || k === 'P') {
+      audio.ensure();
+      playEvent(S.idx);
+    } else if (k === 'l' || k === 'L') toggleListen();
+    else if (k === 'e' || k === 'E') openEditor('rh');
     else if (k === 'm' || k === 'M') els.metro.click();
     else if (k === 'Home') go(0);
   };
@@ -1635,6 +1652,20 @@ export function mountPlayer(root, song, app) {
           ${toggle('playChords', 'Play chords', 'Hear each chord as you move to it')}
           ${toggle('countIn', 'Count-in', 'One bar of clicks before Auto starts')}
         </div>
+        ${
+          earSupported()
+            ? `<div class="set-group">
+          <h3>Listening</h3>
+          ${toggle('listen', 'Listen to the piano', 'Step mode moves on when you play the chord (uses the microphone)')}
+          <div class="set-row col"><div><b>How strict</b><small>${
+            { forgiving: 'Seldom misses a chord, but may take a near miss (Dmaj7 for D)', normal: 'Balanced', strict: 'Only clear matches; you may need to play some chords twice' }[settings.listenStrict || 'normal']
+          }</small></div>
+            <div class="seg-mini">${['forgiving', 'normal', 'strict'].map((k) => `<button data-strict="${k}" class="${(settings.listenStrict || 'normal') === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div></div>
+          ${toggle('listenDebug', 'Show what it hears', 'Notes heard, tuning and timing, and saving a recording')}
+          ${toggle('listenSelf', 'Hear Legato’s own sound', 'For trying it without a piano: “Play it” plays the chord for the microphone')}
+        </div>`
+            : ''
+        }
         <div class="set-group">
           ${versionHTML()}
         </div>
@@ -1677,8 +1708,15 @@ export function mountPlayer(root, song, app) {
     sh.body.addEventListener('change', (e) => {
       const k = e.target.dataset.set;
       if (!k) return;
+      if (k === 'listen') return toggleListen(e.target.checked);
       settings[k] = e.target.checked;
       app.saveSettings();
+      if (k === 'listenDebug') ear.setDebug(settings.listenDebug);
+      if (k === 'listenDebug' || k === 'listenSelf') {
+        renderEar();
+        renderDebug();
+        if (ear.on && !S.earMsg) earLine();
+      }
       drawHands(false);
     });
     sh.body.addEventListener('input', (e) => {
@@ -1707,6 +1745,10 @@ export function mountPlayer(root, song, app) {
         v.lhShift = clamp(v.lhShift + +b.dataset.ls, -1, 2);
         shiftPins('lh', 12 * +b.dataset.ls);
         revoice();
+      } else if (b.dataset.strict) {
+        settings.listenStrict = b.dataset.strict;
+        app.saveSettings();
+        ear.setOptions(STRICTNESS[settings.listenStrict]);
       } else if (b.dataset.theme) {
         settings.theme = b.dataset.theme;
         app.saveSettings();
@@ -1765,6 +1807,222 @@ export function mountPlayer(root, song, app) {
     renderStage({ scroll: false });
   }
 
+  // ------------------------------------------------------------ listening
+  //
+  // With the microphone on (Step mode), playing the chord that's shown moves
+  // on to the next one. js/listen.js runs the microphone and a worker with
+  // the detector (js/chord-detect.js); here we tell it which chord to listen
+  // for and move on when it hears it.
+
+  const ear = new Ear({
+    onState: (state, detail) => {
+      if (state === 'error') {
+        settings.listen = false;
+        app.saveSettings();
+        toast(detail || 'Listening stopped');
+      }
+      renderEar();
+    },
+    onMatch: (m) => {
+      const k = listenIndex(S.idx);
+      if (m.id !== k) return; // heard for a chord we've already left
+      S.lastMatch = m;
+      flashHeard();
+      if (k + 1 < S.events.length) go(k + 1);
+      else earSay(`${prettyName(S.events[k].name)} ✓ — that's the end`, 'ok');
+      debugMatch(m);
+    },
+    onHeard: (h) => {
+      const k = listenIndex(S.idx);
+      if (k == null || h.id !== k || !h.name) return;
+      const want = S.events[k].name;
+      const what = [];
+      if (h.missing?.length) what.push(`no ${h.missing.map((pc) => pcName(k, pc)).join(' ')}`);
+      if (h.extra?.length) what.push(`${h.extra.map((pc) => pcName(k, pc)).join(' ')} too`);
+      earSay(`Heard ${prettyName(h.name)}${what.length ? ` · ${what.join(', ')}` : ''}`, 'miss');
+    },
+    onLevel: (l) => {
+      // the dot breathes with the input; quiet rooms read about -60 dB, a chord -20 to -6
+      const db = 20 * Math.log10(Math.max(l.rms, 1e-6));
+      const v = clamp((db + 62) / 50, 0, 1);
+      els.player.style.setProperty('--lvl', v.toFixed(2));
+      S.earLevel = l;
+    },
+    onPeek: (p) => renderDebug(p),
+    onTuning: (c) => {
+      S.earCents = c;
+      if (settings.listenDebug) renderDebug();
+    },
+  });
+  ear.setDebug(!!settings.listenDebug);
+  ear.setOptions(STRICTNESS[settings.listenStrict] || STRICTNESS.normal);
+
+  const listening = () => ear.state === 'on' || ear.state === 'starting';
+  const muteEar = (sec) => {
+    if (ear.on && !settings.listenSelf) ear.mute(sec);
+  };
+  audio.onSound = muteEar;
+
+  const pcName = (i, pc) => nameIn(i, 60 + pc);
+  const prettyName = (n) => n.replace(/#/g, '♯').replace(/([A-G])b/g, '$1♭');
+
+  /** The chord to listen for: the one shown, or the next real one when this is N.C. */
+  function listenIndex(i) {
+    for (let k = i; k < S.events.length; k++) if (S.solution[k]) return k;
+    return null;
+  }
+
+  function earTarget() {
+    if (!ear.on) return;
+    if (!S.earMsg) earLine();
+    const k = listenIndex(S.idx);
+    if (k == null) return ear.listenFor(null);
+    const sol = S.solution[k];
+    const pk = prevChordIndex(k);
+    let prev = null;
+    if (pk != null) {
+      const ps = S.solution[pk];
+      prev = { ...targetFor(S.events[pk].chord, [...ps.lh, ...ps.rh]), name: S.events[pk].name };
+    }
+    const t = targetFor(S.events[k].chord, [...sol.lh, ...sol.rh], prev);
+    if (S.earKey === `${k}|${t.mask}|${t.req}`) return; // nothing new to say
+    S.earKey = `${k}|${t.mask}|${t.req}`;
+    ear.listenFor({ ...t, id: k, name: S.events[k].name });
+  }
+
+  async function earStart() {
+    if (!earSupported() || song.prefs.mode !== 'step') return;
+    root.removeEventListener('pointerdown', armEar, true);
+    S.earKey = null;
+    await ear.start();
+    if (ear.on) earTarget();
+  }
+
+  function earPause() {
+    if (ear.state !== 'off') ear.stop();
+    renderEar();
+  }
+
+  /** The mic button: on (asks for the microphone the first time) or off. Turning it on switches to Step mode. */
+  function toggleListen(on = !(listening() || S.earArmed)) {
+    if (!earSupported()) return toast('This browser can’t listen to the microphone');
+    S.earArmed = false;
+    root.removeEventListener('pointerdown', armEar, true);
+    settings.listen = on;
+    app.saveSettings();
+    if (!on) return earPause();
+    if (song.prefs.mode !== 'step') setMode('step');
+    else earStart();
+    renderEar();
+  }
+
+  // audio may only start from a tap: with listening left on, the first tap starts it
+  function armEar(e) {
+    if (e.target.closest?.('[data-act="listen"]')) return;
+    S.earArmed = false;
+    earStart();
+  }
+  if (settings.listen && earSupported() && song.prefs.mode === 'step') {
+    S.earArmed = true;
+    root.addEventListener('pointerdown', armEar, true);
+  }
+  renderEar();
+
+  function renderEar() {
+    const st = ear.state;
+    const armed = S.earArmed && settings.listen && st === 'off';
+    els.player.classList.toggle('is-listening', st === 'on');
+    els.mic?.setAttribute('aria-pressed', st === 'on' || st === 'starting' || armed ? 'true' : 'false');
+    els.mic?.classList.toggle('starting', st === 'starting');
+    if (st === 'on') {
+      if (!S.earMsg) earLine();
+    } else if (st === 'starting') els.ear.innerHTML = `<i class="ear-dot"></i><span>Starting the microphone…</span>`;
+    else if (armed) els.ear.innerHTML = `<i class="ear-dot"></i><span>Tap anywhere to listen</span>`;
+    else els.ear.innerHTML = '';
+    els.ear.dataset.state = armed ? 'armed' : st;
+    els.earDebug.hidden = !(settings.listenDebug && st === 'on');
+  }
+
+  function earLine() {
+    const self = settings.listenSelf
+      ? ` <button class="ear-play" data-ear-play aria-label="Play this chord">${icon('play')}Play it</button>`
+      : '';
+    els.ear.innerHTML = `<i class="ear-dot"></i><span>Listening — play ${prettyName(S.events[listenIndex(S.idx)]?.name || 'the chord')}</span>${self}`;
+    els.ear.dataset.tone = '';
+  }
+
+  function earSay(text, tone) {
+    S.earMsg = true;
+    els.ear.innerHTML = `<i class="ear-dot"></i><span>${esc(text)}</span>`;
+    els.ear.dataset.tone = tone || '';
+    clearTimeout(S.earMsgTimer);
+    S.earMsgTimer = setTimeout(() => {
+      S.earMsg = false;
+      if (ear.on) earLine();
+    }, 2600);
+  }
+
+  function flashHeard() {
+    S.earMsg = false;
+    clearTimeout(S.earMsgTimer);
+    els.player.classList.remove('heard-ok');
+    void els.player.offsetWidth;
+    els.player.classList.add('heard-ok');
+  }
+
+  // test mode: "Play it" plays the shown chord through Legato, for the microphone to hear
+  els.ear.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-ear-play]')) return;
+    e.stopPropagation();
+    audio.ensure();
+    playEvent(S.idx);
+  });
+  els.ear.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('[data-ear-play]')) e.stopPropagation();
+  });
+
+  // what the microphone hears: pitch classes, the tuning, and the last match
+  function renderDebug(p = S.earPeek) {
+    if (p) S.earPeek = p;
+    if (!settings.listenDebug || !ear.on) return;
+    const s = p?.s || new Array(12).fill(0);
+    const k = listenIndex(S.idx);
+    const t = k != null ? targetFor(S.events[k].chord, [...S.solution[k].lh, ...S.solution[k].rh]) : null;
+    const bars = s
+      .map((v, pc) => {
+        const cls = t ? (t.req.includes(pc) ? 'req' : t.allow.includes(pc) ? 'ok' : 'no') : '';
+        return `<div class="eb ${cls}"><i style="height:${Math.round(v * 100)}%"></i><b>${NAMES[pc].replace('#', '♯')}</b></div>`;
+      })
+      .join('');
+    const l = S.earLevel;
+    const m = S.lastMatch;
+    els.earDebug.innerHTML = `<div class="eb-bars">${bars}</div>
+      <div class="eb-info"><span>heard <b>${p?.name ? prettyName(p.name) : '–'}</b></span>
+      <span>in ${l ? (20 * Math.log10(Math.max(l.rms, 1e-6))).toFixed(0) : '–'} dB</span>
+      <span>tuning ${S.earCents ? `${S.earCents > 0 ? '+' : ''}${S.earCents.toFixed(0)}¢` : 'A440'}</span>
+      <span>${m ? `last match ${(m.latency * 1000).toFixed(0)} ms` : ''}</span>
+      <button class="eb-save" data-ear-take>Save the last 20 s</button></div>`;
+  }
+  function debugMatch() {
+    if (settings.listenDebug) renderDebug();
+  }
+  els.earDebug.addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-ear-take]')) return;
+    try {
+      const blob = await ear.take();
+      const a = document.createElement('a');
+      const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+      a.href = URL.createObjectURL(blob);
+      a.download = `legato-listen-${(song.title || 'song').replace(/[^\w-]+/g, '_').slice(0, 30)}-${stamp}.wav`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    } catch (err) {
+      toast(err.message || 'Could not save');
+    }
+  });
+
   // ------------------------------------------------------------ hints
 
   function markHint(k) {
@@ -1822,7 +2080,22 @@ export function mountPlayer(root, song, app) {
     if (document.hidden) {
       if (S.playing) stop();
       stopFree();
-    } else syncFree();
+      // the microphone can't be kept in the background; pick it up again on return
+      if (ear.state !== 'off') {
+        S.earResume = true;
+        ear.stop(true);
+        renderEar();
+      }
+    } else {
+      syncFree();
+      // audio may only start from a tap (iOS): listen again from the next one
+      if (S.earResume && settings.listen && song.prefs.mode === 'step') {
+        S.earResume = false;
+        S.earArmed = true;
+        root.addEventListener('pointerdown', armEar, true);
+        renderEar();
+      }
+    }
   };
   document.addEventListener('visibilitychange', onVisibility);
 
@@ -1831,6 +2104,10 @@ export function mountPlayer(root, song, app) {
     destroy() {
       stop();
       stopFree();
+      ear.stop(true);
+      if (audio.onSound === muteEar) audio.onSound = null;
+      clearTimeout(S.earMsgTimer);
+      root.removeEventListener('pointerdown', armEar, true);
       ro.disconnect();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);

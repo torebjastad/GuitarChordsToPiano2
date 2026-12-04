@@ -37,6 +37,16 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 - **Keyboards:** the chord you play now has filled keys and solid dots with finger numbers. The next chord shows white rings with the finger to use next, in a row along the top of the keys (a white key whose black neighbour also has a ring is nudged down just enough that the two do not overlap).
 - The syllable where each chord lands is underlined in the lyrics, and the current one is highlighted.
 
+## Listening to your piano
+
+In Step mode, tap the **mic** button (or press L) and play the chord that's shown: Legato hears it and moves on, usually within about 0.1 s. It tells a chord from its near neighbours (D from Dsus2 and Dsus4, A from Am, C7 from Cmaj7), copes with the previous chord still ringing under the pedal, and follows a piano that isn't tuned to A440. When you play something else, the line under the chord says what it heard ("Heard Dsus4 · no F♯, G too").
+
+- **How strict** (Song settings → Listening): Forgiving misses fewer chords but may take a near miss; Strict only moves on for clear matches.
+- **Show what it hears**: the pitch classes it hears, the input level, the tuning and the latency, and **Save the last 20 s** as a WAV (with what it detected inside) for tuning the detector on your piano.
+- **Hear Legato's own sound**: try it without a piano. "Play it" (or P) plays the chord for the microphone.
+
+It all runs on the phone: an AudioWorklet passes the microphone to a worker that splits the sound into piano notes and checks them against the chord. [docs/chord-listening.md](docs/chord-listening.md) explains how it works, what was tried, and how well it does on 13 sampled pianos.
+
 ## Changing voicings
 
 - **Tap a keyboard** to open the editor. There you can pick an inversion (cards are ranked by how well each one fits its neighbours), move either hand up or down an octave, change the left-hand pattern (root, octave, fifth, 5th + 8ve, none), and set how many beats the chord lasts. Changes can apply to **just this one**, to **this and later** chords with the same name, or to **every** one. Picking one of the wider options also copies the voicing this chord has right now onto the others (with Undo).
@@ -119,7 +129,11 @@ js/public.js                 sharing, browsing and adding arrangements
 samples/piano/               Salamander Grand Piano recordings (CC BY 3.0)
 js/piano.js, piano-worker.js physical piano model (fallback), rendered off the main thread
 js/audio.js                  playback, dampers, room, metronome, lookahead clock
+js/chord-detect.js           hearing which chord is played (onsets, note decomposition, model comparison)
+js/listen.js, listen-worker.js, mic-worklet.js   microphone → worklet → worker running the detector
 server.js, api/ug.js, lib/   local server and the UG import endpoint
 tools/make-icons.mjs         regenerates the app icons (needs Edge/Chrome)
+tools/chord-bench.mjs        chord listening benchmark on sampled pianos, and replay of saved takes
+docs/chord-listening.md      how chord listening works and how well it does
 test/                        npm test
 ```

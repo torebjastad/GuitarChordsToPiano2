@@ -60,7 +60,8 @@ class AudioEngine {
       if (!AC) return null;
       try {
         // iOS: play even when the ring/silent switch is on
-        if (navigator.audioSession) navigator.audioSession.type = 'playback';
+        // (unless the microphone is listening, which needs play-and-record)
+        if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'playback';
       } catch {
         /* not supported */
       }
@@ -427,6 +428,8 @@ class AudioEngine {
     for (const [m, v] of this.voices) {
       if (!sorted.includes(m) && m < NO_DAMPER_FROM) this.damp(v, start + 0.02, dampTau(m));
     }
+    // someone listening to the microphone shouldn't take this for the player
+    this.onSound?.(start - this.ctx.currentTime + dur + 0.5);
     sorted.forEach((m, k) => {
       const accent = k === top ? 0.08 : k === 0 ? 0.04 : -0.03;
       const vel = 0.6 + accent + (Math.random() - 0.5) * 0.05;
