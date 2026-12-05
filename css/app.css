@@ -676,39 +676,6 @@ code {
   color: var(--text-3);
   font-size: 20px;
 }
-.next-card .cd {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  display: none;
-}
-.next-card.counting .cd {
-  display: block;
-}
-.cd svg {
-  width: 100%;
-  height: 100%;
-  transform: rotate(-90deg);
-}
-.cd-bg {
-  fill: none;
-  stroke: var(--line-2);
-  stroke-width: 3;
-}
-.cd-fg {
-  fill: none;
-  stroke: var(--rh);
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-.cd b {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
 .beats {
   position: absolute;
   top: 6px;
@@ -718,8 +685,7 @@ code {
   opacity: 0;
   transition: opacity 0.2s;
 }
-.beats.live,
-.is-playing .beats {
+.beats.live {
   opacity: 1;
 }
 .beats i {
@@ -941,25 +907,6 @@ code {
   height: 16px;
   color: inherit;
 }
-.countin {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-family: var(--font-display);
-  font-size: 120px;
-  font-weight: 400;
-  color: var(--text);
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s;
-  border-radius: 12px;
-}
-.countin.show {
-  opacity: 1;
-}
-
 /* lane (timeline) */
 .lane {
   grid-area: lane;
@@ -1011,22 +958,6 @@ code {
   border-color: var(--line-2);
   color: var(--text);
 }
-.playhead {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 26%;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--rh);
-  border-radius: 2px;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.is-playing .playhead {
-  opacity: 1;
-}
-
 /* lyrics */
 .lyrics {
   grid-area: lyrics;
@@ -1213,51 +1144,20 @@ code {
   border-top: 1px solid var(--line);
   background: var(--bg-2);
 }
-.mode-seg {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: var(--surface);
-  border-radius: 12px;
-  padding: 3px;
-  width: 104px;
-  flex: none;
-}
-.mode-seg button {
-  position: relative;
-  z-index: 1;
-  height: 34px;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text-3);
-  transition: color 0.2s;
-}
-.mode-seg .thumb {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
-  border-radius: 9px;
-  background: var(--surface-3);
-  transition: transform 0.25s cubic-bezier(0.3, 0.9, 0.3, 1);
-}
-[data-mode='step'] .mode-seg button[data-mode='step'],
-[data-mode='auto'] .mode-seg button[data-mode='auto'] {
-  color: var(--text);
-}
-[data-mode='auto'] .mode-seg .thumb {
-  transform: translateX(100%);
-}
 .main-btn {
   flex: none;
   height: 54px;
   min-width: 54px;
+  padding: 0 22px;
   border-radius: 999px;
   background: var(--text);
   color: var(--bg);
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 16px;
   margin: 0 auto;
   transition: transform 0.12s, background 0.2s;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
@@ -1265,38 +1165,9 @@ code {
 .main-btn:active {
   transform: scale(0.96);
 }
-.main-btn > span {
-  display: none;
-  align-items: center;
-  gap: 8px;
-}
-[data-mode='step'] .main-btn {
-  padding: 0 22px;
-}
-[data-mode='step'] .main-btn .mb-step {
-  display: inline-flex;
-  font-weight: 700;
-  font-size: 16px;
-}
-[data-mode='auto'] .main-btn .mb-play {
-  display: inline-flex;
-}
-[data-mode='auto'].is-playing .main-btn .mb-play {
-  display: none;
-}
-[data-mode='auto'].is-playing .main-btn .mb-pause {
-  display: inline-flex;
-}
-[data-mode='auto'].is-playing .main-btn {
-  background: var(--rh);
-  color: var(--rh-ink);
-}
 .main-btn .ico {
   width: 24px;
   height: 24px;
-}
-[data-mode='step'] .t-next {
-  display: none;
 }
 .t-right {
   display: flex;
@@ -1332,13 +1203,33 @@ code {
 }
 
 /* listening: the mic button, a line under the chord, and what it hears */
+/* Auto: listens to the piano and moves on when the chord is played */
 .mic {
   position: relative;
-  transition: background 0.2s, color 0.2s, box-shadow 0.08s;
+  flex: none;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 650;
+  transition: background 0.2s, color 0.2s, border-color 0.2s, box-shadow 0.08s;
+}
+.mic .ico {
+  width: 20px;
+  height: 20px;
+}
+.mic:active {
+  background: var(--surface-2);
 }
 .mic[aria-pressed='true'] {
   color: var(--rh-ink);
   background: var(--rh);
+  border-color: var(--rh);
 }
 .is-listening .mic {
   /* a ring that breathes with the input level */
@@ -1351,9 +1242,6 @@ code {
   50% {
     opacity: 0.45;
   }
-}
-[data-mode='auto'] .mic {
-  display: none;
 }
 .ear {
   display: flex;
@@ -2382,10 +2270,6 @@ code {
   .next-card .nm {
     font-size: 22px;
   }
-  .next-card .cd {
-    width: 28px;
-    height: 28px;
-  }
   .beats {
     right: 152px;
   }
@@ -2420,6 +2304,24 @@ code {
     height: 44px;
     min-width: 44px;
     margin: 0 14px;
+  }
+}
+
+/* narrow phones: the bottom row still fits on one line */
+@media (max-width: 380px) {
+  .transport {
+    gap: 4px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .main-btn {
+    padding: 0 16px;
+  }
+  .mic {
+    padding: 0 11px 0 9px;
+  }
+  .t-right {
+    gap: 0;
   }
 }
 

@@ -234,7 +234,7 @@ export function mountLibrary(root, app) {
       const fit = fitEdits(arr, data.content);
       const song = newSong({ ...data, source: 'ug' });
       const p = arr.prefs || {};
-      song.prefs = { ...song.prefs, ...p, mode: song.prefs.mode, voicing: { ...song.prefs.voicing, ...(p.voicing || {}) } };
+      song.prefs = { ...song.prefs, ...p, voicing: { ...song.prefs.voicing, ...(p.voicing || {}) } };
       song.edits = { ...song.edits, ...fit.edits };
       song.versionName = `Arranged by ${arr.arranger}`;
       song.fromPublic = arr.id;

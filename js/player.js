@@ -25,11 +25,8 @@ export function mountPlayer(root, song, app) {
     events: [],
     solution: [],
     starts: [],
-    startMap: new Map(),
     total: 0,
     idx: 0,
-    playing: false,
-    clock: null,
     free: null,
     win: { n: 12, rh: null, lh: null },
     view: { rh: null, lh: null },
@@ -70,11 +67,9 @@ export function mountPlayer(root, song, app) {
 
   function timing() {
     S.starts = [];
-    S.startMap = new Map();
     let b = 0;
     S.events.forEach((e, i) => {
       S.starts.push(b);
-      S.startMap.set(b, i);
       b += durOf(i);
     });
     S.total = b;
@@ -197,7 +192,7 @@ export function mountPlayer(root, song, app) {
   // ------------------------------------------------------------ DOM
 
   root.innerHTML = `
-  <div class="player" data-mode="${song.prefs.mode}">
+  <div class="player">
     <header class="p-head">
       <button class="icon-btn" data-act="back" aria-label="Back to songs">${icon('back')}</button>
       <div class="p-title"><div class="t"></div><div class="a"></div></div>
@@ -215,28 +210,21 @@ export function mountPlayer(root, song, app) {
         <button class="next-card" data-act="next-card" aria-label="Next chord">
           <span class="lbl">Next</span>
           <span class="nm"></span>
-          <span class="cd"><svg viewBox="0 0 36 36"><circle class="cd-bg" cx="18" cy="18" r="15.5"/><circle class="cd-fg" cx="18" cy="18" r="15.5"/></svg><b></b></span>
         </button>
       </div>
       <div class="beats" aria-hidden="true"></div>
       <div class="kb kb-rh" data-hand="rh"><svg></svg><span class="hand-tag">R</span><span class="rest">rest</span></div>
       <div class="kb kb-lh" data-hand="lh"><svg></svg><span class="hand-tag">L</span><span class="rest">rest</span></div>
-      <div class="countin" aria-live="polite"></div>
       <div class="ear-debug" hidden></div>
     </section>
-    <div class="lane"><div class="lane-track"></div><div class="playhead"></div></div>
+    <div class="lane"><div class="lane-track"></div></div>
     <main class="lyrics"></main>
     <footer class="transport">
-      <div class="mode-seg" role="tablist" aria-label="Practice mode">
-        <button role="tab" data-mode="step">Step</button>
-        <button role="tab" data-mode="auto">Auto</button>
-        <span class="thumb"></span>
-      </div>
       <button class="icon-btn t-prev" data-act="prev" aria-label="Previous chord">${icon('prev')}</button>
-      <button class="main-btn" data-act="main"><span class="mb-step">${icon('step')}<span>Next</span></span><span class="mb-play">${icon('play')}</span><span class="mb-pause">${icon('pause')}</span></button>
-      <button class="icon-btn t-next" data-act="next" aria-label="Next chord">${icon('next')}</button>
+      <button class="main-btn" data-act="main">${icon('step')}<span>Next</span></button>
+      <!-- Auto: the microphone listens and moves on when the chord is played. Always shown; tapping it explains when this browser can't listen. -->
+      <button class="mic" data-act="listen" aria-pressed="false" aria-label="Auto: move on when you play the chord (listens to the piano)">${icon('mic')}<span>Auto</span></button>
       <div class="t-right">
-        ${earSupported() ? `<button class="icon-btn mic" data-act="listen" aria-pressed="false" aria-label="Listen to the piano">${icon('mic')}<i></i></button>` : ''}
         <button class="tempo-chip" data-act="tempo" aria-label="Tempo"><b></b><span>bpm</span></button>
         <button class="icon-btn metro" data-act="metro" aria-label="Metronome" aria-pressed="false">${icon('metronome')}</button>
       </div>
@@ -253,12 +241,9 @@ export function mountPlayer(root, song, app) {
     nowMeta: $('.now-meta'),
     nextName: $('.next-card .nm'),
     nextCard: $('.next-card'),
-    cdFg: $('.cd-fg'),
-    cdNum: $('.cd b'),
     beats: $('.beats'),
     rh: $('.kb-rh'),
     lh: $('.kb-lh'),
-    countin: $('.countin'),
     lane: $('.lane'),
     track: $('.lane-track'),
     lyrics: $('.lyrics'),
@@ -457,10 +442,7 @@ export function mountPlayer(root, song, app) {
     highlightLyrics(opts.scroll !== false);
     laneMark();
     earTarget();
-    if (!S.playing) {
-      laneSet(S.starts[i] || 0, true);
-      setCountdown(null);
-    }
+    laneSet(S.starts[i] || 0, true);
   }
 
   // ------------------------------------------------------------ lyrics
@@ -537,7 +519,7 @@ export function mountPlayer(root, song, app) {
       .join('');
     S.blocks = [...els.track.children];
     laneMark();
-    laneSet(S.playing && S.clock ? S.clock.position() : S.starts[S.idx] || 0, false);
+    laneSet(S.starts[S.idx] || 0, false);
   }
 
   let laneCur = null;
@@ -572,10 +554,7 @@ export function mountPlayer(root, song, app) {
     S.idx = i;
     song.pos = i;
     app.moved(song);
-    if (S.playing && !o.fromClock) {
-      S.clock.jump(S.starts[i]);
-      if (settings.playChords) playEvent(i);
-    } else if (!S.playing && o.sound && settings.playChords && !listening()) playEvent(i);
+    if (o.sound && settings.playChords && !listening()) playEvent(i);
     if (changed || o.force) renderStage();
   }
 
@@ -588,35 +567,15 @@ export function mountPlayer(root, song, app) {
 
   // ------------------------------------------------------------ transport
 
-  function setMode(mode) {
-    if (mode === song.prefs.mode) return;
-    if (S.playing) stop();
-    song.prefs.mode = mode;
-    els.player.dataset.mode = mode;
-    app.touch(song);
-    syncFree();
-    // listening moves you through the song in Step mode; Auto keeps its own time
-    if (mode === 'auto') earPause();
-    else if (settings.listen) earStart();
-  }
-
   function onBeat(b, t) {
     const { beats, group } = meterOf(song.prefs.meter);
-    const counting = S.playing && b < S.clock.songStart;
-    if (settings.metronome || counting) {
+    if (settings.metronome) {
       // bar start strongest; in 6/8 and the like, the start of each group of three next (ONE two three FOUR five six)
       const k = ((b % beats) + beats) % beats;
       const level = k === 0 ? 2 : group < beats && k % group === 0 ? 1 : group < beats ? 0 : 1;
       audio.click(t, level, settings.metroVol);
     }
-    if (S.playing && !counting && settings.playChords) {
-      const i = S.startMap.get(b);
-      if (i != null && S.solution[i]) {
-        const sol = S.solution[i];
-        audio.chord([...sol.lh, ...sol.rh], t, Math.min((durOf(i) * 60) / song.prefs.bpm * 0.95, 3.2));
-      }
-    }
-    if (!S.playing) pulseBeat(b, t);
+    pulseBeat(b, t);
   }
 
   function pulseBeat(b, t) {
@@ -633,86 +592,9 @@ export function mountPlayer(root, song, app) {
     els.beats.classList.add('live');
   }
 
-  function play() {
-    if (!audio.ensure()) {
-      toast('Audio is not available in this browser');
-    }
-    stopFree();
-    if (S.idx >= S.events.length - 1 && S.idx > 0) go(0, { force: true });
-    S.playing = true;
-    S.lastBeat = null;
-    els.player.classList.add('is-playing');
-    S.clock = new Clock(song.prefs.bpm, onBeat);
-    const bar = song.prefs.beatsPerBar;
-    S.clock.start(S.starts[S.idx], settings.countIn ? (bar < 3 ? bar * 2 : bar) : 0);
-    wake(true);
-    S.lastUserScroll = 0;
-    loop();
-  }
-
-  function stop() {
-    S.playing = false;
-    els.player.classList.remove('is-playing');
-    S.clock?.stop();
-    S.clock = null;
-    cancelAnimationFrame(S.raf);
-    els.countin.classList.remove('show');
-    setCountdown(null);
-    wake(false);
-    laneSet(S.starts[S.idx] || 0, true);
-    syncFree();
-  }
-
-  function loop() {
-    if (!S.playing) return;
-    const pos = S.clock.position();
-    const songStart = S.clock.songStart;
-    if (pos < songStart) {
-      const n = Math.ceil(songStart - pos);
-      els.countin.textContent = n;
-      els.countin.classList.add('show');
-    } else {
-      els.countin.classList.remove('show');
-      if (pos >= S.total) {
-        go(S.events.length - 1, { fromClock: true });
-        stop();
-        return;
-      }
-      // binary search the current event
-      let lo = 0;
-      let hi = S.starts.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (S.starts[mid] <= pos + 1e-6) lo = mid;
-        else hi = mid - 1;
-      }
-      if (lo !== S.idx) go(lo, { fromClock: true });
-      const start = S.starts[S.idx];
-      const d = durOf(S.idx);
-      setCountdown((pos - start) / d, Math.ceil(start + d - pos - 1e-6));
-    }
-    setBeatDot(Math.floor(pos));
-    laneSet(Math.max(pos, -1), false);
-    S.raf = requestAnimationFrame(loop);
-  }
-
-  function setCountdown(frac, beatsLeft) {
-    const C = 2 * Math.PI * 15.5;
-    if (frac == null) {
-      els.cdFg.style.strokeDashoffset = C;
-      els.cdNum.textContent = '';
-      els.nextCard.classList.remove('counting');
-      return;
-    }
-    els.cdFg.style.strokeDasharray = C;
-    els.cdFg.style.strokeDashoffset = (C * (1 - clamp(frac, 0, 1))).toFixed(1);
-    els.cdNum.textContent = beatsLeft;
-    els.nextCard.classList.add('counting');
-  }
-
-  // metronome running on its own in step mode
+  // the metronome runs on its own clock
   function syncFree() {
-    const want = settings.metronome && !S.playing;
+    const want = settings.metronome;
     if (want && !S.free) {
       if (!audio.ensure()) return;
       S.free = new Clock(song.prefs.bpm, onBeat);
@@ -725,22 +607,27 @@ export function mountPlayer(root, song, app) {
     els.beats.classList.remove('live');
   }
 
+  // keep the screen on while listening; the browser lets go of it when the page is hidden
   async function wake(on) {
+    S.wakeWanted = on;
     try {
-      if (on && 'wakeLock' in navigator) S.wake = await navigator.wakeLock.request('screen');
-      else if (!on && S.wake) {
-        await S.wake.release();
+      if (on && !S.wake && 'wakeLock' in navigator) {
+        const lock = await navigator.wakeLock.request('screen');
+        if (S.wakeWanted) S.wake = lock;
+        else lock.release(); // listening stopped while we waited
+      } else if (!on && S.wake) {
+        const lock = S.wake;
         S.wake = null;
+        await lock.release();
       }
     } catch {
-      /* ignore */
+      /* not supported, or refused: the screen just locks as usual */
     }
   }
 
   function setBpm(bpm) {
     bpm = clamp(Math.round(bpm), 30, 260);
     song.prefs.bpm = bpm;
-    S.clock?.setBpm(bpm);
     S.free?.setBpm(bpm);
     els.tempo.textContent = bpm;
     app.touch(song);
@@ -752,7 +639,7 @@ export function mountPlayer(root, song, app) {
   // immediate. The click that follows is then ignored; keyboard Enter/Space still
   // arrive as clicks on their own.
   let tapAt = 0;
-  const isRhythmTap = (act) => act === 'next' || act === 'prev' || act === 'next-card' || (act === 'main' && song.prefs.mode === 'step');
+  const isRhythmTap = (act) => act === 'next' || act === 'prev' || act === 'next-card' || act === 'main';
   const onTapDown = (e) => {
     if (!e.isPrimary || e.button > 0) return;
     const b = e.target.closest('button[data-act]');
@@ -768,7 +655,6 @@ export function mountPlayer(root, song, app) {
   root.querySelector('.transport').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.mode) return setMode(b.dataset.mode);
     const act = b.dataset.act;
     if (tappedAlready(act)) return;
     if (act === 'prev') go(S.idx - 1, { sound: true });
@@ -787,11 +673,8 @@ export function mountPlayer(root, song, app) {
   });
 
   function mainAction() {
-    if (song.prefs.mode === 'step') {
-      audio.ensure();
-      go(S.idx + 1, { sound: true });
-    } else if (S.playing) stop();
-    else play();
+    audio.ensure();
+    go(S.idx + 1, { sound: true });
   }
 
   root.querySelector('.p-head').addEventListener('click', (e) => {
@@ -1186,7 +1069,7 @@ export function mountPlayer(root, song, app) {
           <div class="chips">${lhChips}</div>
         </section>
         <section class="ed-sec">
-          <div class="ed-row"><h3>Beats on this chord</h3><span class="ed-hint">used in Auto mode</span></div>
+          <div class="ed-row"><h3>Beats on this chord</h3><span class="ed-hint">its length on the timeline</span></div>
           <div class="chips">${durChips}</div>
         </section>
         <div class="ed-foot">
@@ -1424,12 +1307,11 @@ export function mountPlayer(root, song, app) {
         <input class="range" type="range" min="40" max="220" step="1" value="${p.bpm}" aria-label="Tempo">
         <button class="btn ghost wide tap" data-tap>${icon('tap')}Tap tempo</button>
         <div class="set-group">
-          <div class="set-row"><div><b>Beats per chord</b><small>Default length of each chord in Auto mode</small></div></div>
+          <div class="set-row"><div><b>Beats per chord</b><small>Default length of each chord on the timeline</small></div></div>
           <div class="chips">${[1, 2, 3, 4, 6, 8, 12].map((b) => `<button class="chip${b === p.beatsPerChord ? ' on' : ''}" data-bpc="${b}">${b}</button>`).join('')}</div>
           <div class="set-row"><div><b>Time signature</b><small>${meterNote()}</small></div></div>
           <div class="chips meters">${Object.keys(METERS).map((m) => `<button class="chip${m === p.meter ? ' on' : ''}" data-meter="${m}">${m}</button>`).join('')}</div>
           ${song.url && !song.timing ? `<button class="btn ghost wide" data-read-tab>${icon('link')}Read time signature and tempo from the tab</button>` : ''}
-          <label class="set-row toggle"><div><b>Count-in</b><small>One bar of clicks before Auto starts</small></div><input type="checkbox" data-set="countIn" ${settings.countIn ? 'checked' : ''}><i></i></label>
           <label class="set-row toggle"><div><b>Play chords</b><small>Hear each chord as it comes up</small></div><input type="checkbox" data-set="playChords" ${settings.playChords ? 'checked' : ''}><i></i></label>
           <div class="set-row"><div><b>Metronome volume</b></div><input class="range small" type="range" min="0" max="1" step="0.05" value="${settings.metroVol}" data-vol></div>
         </div>`;
@@ -1650,13 +1532,12 @@ export function mountPlayer(root, song, app) {
         <div class="set-group">
           <h3>Sound</h3>
           ${toggle('playChords', 'Play chords', 'Hear each chord as you move to it')}
-          ${toggle('countIn', 'Count-in', 'One bar of clicks before Auto starts')}
         </div>
         ${
           earSupported()
             ? `<div class="set-group">
           <h3>Listening</h3>
-          ${toggle('listen', 'Listen to the piano', 'Step mode moves on when you play the chord (uses the microphone)')}
+          ${toggle('listen', 'Auto', 'Listens to the piano and moves on when you play the chord (the Auto button, or press L)')}
           <div class="set-row col"><div><b>How strict</b><small>${
             { forgiving: 'Seldom misses a chord, but may take a near miss (Dmaj7 for D)', normal: 'Balanced', strict: 'Only clear matches; you may need to play some chords twice' }[settings.listenStrict || 'normal']
           }</small></div>
@@ -1809,7 +1690,7 @@ export function mountPlayer(root, song, app) {
 
   // ------------------------------------------------------------ listening
   //
-  // With the microphone on (Step mode), playing the chord that's shown moves
+  // With Auto on (the microphone), playing the chord that's shown moves
   // on to the next one. js/listen.js runs the microphone and a worker with
   // the detector (js/chord-detect.js); here we tell it which chord to listen
   // for and move on when it hears it.
@@ -1891,7 +1772,7 @@ export function mountPlayer(root, song, app) {
   }
 
   async function earStart() {
-    if (!earSupported() || song.prefs.mode !== 'step') return;
+    if (!earSupported()) return;
     root.removeEventListener('pointerdown', armEar, true);
     S.earKey = null;
     await ear.start();
@@ -1903,7 +1784,7 @@ export function mountPlayer(root, song, app) {
     renderEar();
   }
 
-  /** The mic button: on (asks for the microphone the first time) or off. Turning it on switches to Step mode. */
+  /** The Auto button: listening on (asks for the microphone the first time) or off. */
   function toggleListen(on = !(listening() || S.earArmed)) {
     if (!earSupported()) return toast('This browser can’t listen to the microphone');
     S.earArmed = false;
@@ -1911,8 +1792,7 @@ export function mountPlayer(root, song, app) {
     settings.listen = on;
     app.saveSettings();
     if (!on) return earPause();
-    if (song.prefs.mode !== 'step') setMode('step');
-    else earStart();
+    earStart();
     renderEar();
   }
 
@@ -1922,7 +1802,7 @@ export function mountPlayer(root, song, app) {
     S.earArmed = false;
     earStart();
   }
-  if (settings.listen && earSupported() && song.prefs.mode === 'step') {
+  if (settings.listen && earSupported()) {
     S.earArmed = true;
     root.addEventListener('pointerdown', armEar, true);
   }
@@ -1930,6 +1810,8 @@ export function mountPlayer(root, song, app) {
 
   function renderEar() {
     const st = ear.state;
+    // hands on the piano: keep the screen on while listening (a locked screen stops the microphone)
+    if ((st === 'on') !== !!S.wakeWanted) wake(st === 'on');
     const armed = S.earArmed && settings.listen && st === 'off';
     els.player.classList.toggle('is-listening', st === 'on');
     els.mic?.setAttribute('aria-pressed', st === 'on' || st === 'starting' || armed ? 'true' : 'false');
@@ -2078,7 +1960,6 @@ export function mountPlayer(root, song, app) {
   // the phone locked or you switched away: pause, and pick the metronome up again on return
   const onVisibility = () => {
     if (document.hidden) {
-      if (S.playing) stop();
       stopFree();
       // the microphone can't be kept in the background; pick it up again on return
       if (ear.state !== 'off') {
@@ -2089,7 +1970,7 @@ export function mountPlayer(root, song, app) {
     } else {
       syncFree();
       // audio may only start from a tap (iOS): listen again from the next one
-      if (S.earResume && settings.listen && song.prefs.mode === 'step') {
+      if (S.earResume && settings.listen) {
         S.earResume = false;
         S.earArmed = true;
         root.addEventListener('pointerdown', armEar, true);
@@ -2100,9 +1981,9 @@ export function mountPlayer(root, song, app) {
   document.addEventListener('visibilitychange', onVisibility);
 
   return {
-    busy: () => S.playing,
+    busy: () => false,
     destroy() {
-      stop();
+      wake(false);
       stopFree();
       ear.stop(true);
       if (audio.onSound === muteEar) audio.onSound = null;

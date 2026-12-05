@@ -1,6 +1,6 @@
 # Listening to the piano
 
-With the microphone on (the mic button in Step mode), Legato moves to the next
+With the microphone on (the **Auto** button), Legato moves to the next
 chord as soon as you play the one shown. This page explains how it hears the
 chord, why it is built this way, and how well it does.
 
@@ -148,7 +148,7 @@ piano:
 
 ## Trying it
 
-- **On the piano:** open a song in Step mode, tap the mic, allow the microphone,
+- **On the piano:** open a song, tap **Auto**, allow the microphone,
   and play what's shown. Under the chord name it says what it's listening for, and
   what it heard when that wasn't it ("Heard Dsus4 · no F♯, G too").
 - **Without a piano:** Song settings → Listening → *Hear Legato's own sound*.

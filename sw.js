@@ -1,6 +1,6 @@
 // Offline support: app files are served network-first (so updates land
 // immediately) with the cache as fallback; fonts are cached as they load.
-const CACHE = 'legato-v32';
+const CACHE = 'legato-v33';
 // piano recordings never change: kept across app updates and served from the cache first
 const SAMPLES = 'legato-samples-v1';
 const SHELL = [

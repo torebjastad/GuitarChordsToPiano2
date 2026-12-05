@@ -1,6 +1,6 @@
 # Legato — guitar chords, re-voiced for piano
 
-A phone-first web app that takes a chord sheet from Ultimate Guitar and turns it into piano voicings for two hands. It picks voicings that keep your fingers close from chord to chord, shows them on two zoomed keyboards with an 88-key overview, and lets you practise with the lyrics, step by step or in time with a metronome.
+A phone-first web app that takes a chord sheet from Ultimate Guitar and turns it into piano voicings for two hands. It picks voicings that keep your fingers close from chord to chord, shows them on two zoomed keyboards with an 88-key overview, and lets you practise with the lyrics: step through by hand, or let it listen to your piano and move on as you play.
 
 It works in any browser. On iPhone, add it to the Home Screen to run it full-screen like an app.
 
@@ -31,15 +31,16 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 
 ## Practising
 
-- **Step** mode: tap **Next**, the Next card, a chord in the lyrics, or press Space, → or PageDown. Bluetooth page-turner pedals work too.
-- **Auto** mode: plays through at your tempo with a count-in. A progress ring on the Next card counts down the beats to the next change, and the timeline shows what's coming. Each chord lasts 4 beats by default. You can change the default in the tempo sheet, or per chord in the chord editor.
-- **Metronome:** the metronome button works in both modes. Pick the time signature in the tempo sheet (2/4 to 12/8). In 6/8, 9/8 and 12/8 the tempo counts eighth notes, accented in threes (ONE two three FOUR five six). You can also hear each chord as you reach it (Play chords).
+- **Next:** tap **Next**, the Next card, a chord in the lyrics, or press Space, → or PageDown. Bluetooth page-turner pedals work too.
+- **Auto** (the mic button): Legato listens to your piano and moves on when you play the chord shown (see below). The screen stays on while it listens.
+- **Timeline:** shows what's coming. Each chord takes 4 beats on it by default; change the default in the tempo sheet, or per chord in the chord editor.
+- **Metronome:** the metronome button ticks at the song's tempo. Pick the time signature in the tempo sheet (2/4 to 12/8). In 6/8, 9/8 and 12/8 the tempo counts eighth notes, accented in threes (ONE two three FOUR five six). You can also hear each chord as you reach it (Play chords).
 - **Keyboards:** the chord you play now has filled keys and solid dots with finger numbers. The next chord shows white rings with the finger to use next, in a row along the top of the keys (a white key whose black neighbour also has a ring is nudged down just enough that the two do not overlap).
 - The syllable where each chord lands is underlined in the lyrics, and the current one is highlighted.
 
 ## Listening to your piano
 
-In Step mode, tap the **mic** button (or press L) and play the chord that's shown: Legato hears it and moves on, usually within about 0.1 s. It tells a chord from its near neighbours (D from Dsus2 and Dsus4, A from Am, C7 from Cmaj7), copes with the previous chord still ringing under the pedal, and follows a piano that isn't tuned to A440. When you play something else, the line under the chord says what it heard ("Heard Dsus4 · no F♯, G too").
+Tap **Auto** (the mic button, or press L) and play the chord that's shown: Legato hears it and moves on, usually within about 0.1 s. It tells a chord from its near neighbours (D from Dsus2 and Dsus4, A from Am, C7 from Cmaj7), copes with the previous chord still ringing under the pedal, and follows a piano that isn't tuned to A440. When you play something else, the line under the chord says what it heard ("Heard Dsus4 · no F♯, G too").
 
 - **How strict** (Song settings → Listening): Forgiving misses fewer chords but may take a near miss; Strict only moves on for clear matches.
 - **Show what it hears**: the pitch classes it hears, the input level, the tuning and the latency, and **Save the last 20 s** as a WAV (with what it detected inside) for tuning the detector on your piano.

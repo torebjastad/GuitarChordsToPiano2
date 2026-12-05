@@ -21,8 +21,7 @@ export const DEFAULT_SETTINGS = {
   playChords: true,
   metronome: false,
   metroVol: 0.6,
-  countIn: true,
-  listen: false, // move on when the chord is played (Step mode)
+  listen: false, // Auto: move on when the chord is played (listens to the piano)
   listenSelf: false, // count Legato's own sound as playing (testing without a piano)
   listenDebug: false, // show what the microphone hears
   listenStrict: 'normal', // forgiving | normal | strict
@@ -38,7 +37,6 @@ export function defaultPrefs(capo = 0) {
     beatsPerChord: 4,
     meter: '4/4',
     beatsPerBar: 4, // follows the meter
-    mode: 'step',
     voicing: { ...DEFAULT_VOICING },
   };
 }
