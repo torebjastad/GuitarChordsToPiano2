@@ -40,7 +40,7 @@ If the tab uses a capo, Legato plays it at sounding pitch by default (capo 2 mea
 
 ## Listening to your piano
 
-Tap **Auto** (the mic button, or press L) and play the chord that's shown: Legato hears it and moves on, usually within about 0.1 s. It tells a chord from its near neighbours (D from Dsus2 and Dsus4, A from Am, C7 from Cmaj7), copes with the previous chord still ringing under the pedal, and follows a piano that isn't tuned to A440. When you play something else, the line under the chord says what it heard ("Heard Dsus4 · no F♯, G too").
+Auto is off whenever a song opens. When you're ready to play, tap **Auto** (the mic button, or press L) and play the chord that's shown: Legato hears it and moves on, usually within about 0.1 s. It tells a chord from its near neighbours (D from Dsus2 and Dsus4, A from Am, C7 from Cmaj7), copes with the previous chord still ringing under the pedal, and follows a piano that isn't tuned to A440. When you play something else, the line under the chord says what it heard ("Heard Dsus4 · no F♯, G too").
 
 - **How strict** (Song settings → Listening): Forgiving misses fewer chords but may take a near miss; Strict only moves on for clear matches.
 - **Show what it hears**: the pitch classes it hears, the input level, the tuning and the latency, and **Save the last 20 s** as a WAV (with what it detected inside) for tuning the detector on your piano.
@@ -96,7 +96,11 @@ On top of the recordings, Legato adds what a pianist's hands do: dampers that co
 
 While a recording is still loading, or if it can't be fetched, the note comes from a physical model instead (`js/piano.js`, rendered in `js/piano-worker.js`). It models stiff-string inharmonicity and stretched tuning, the hammer's strike point and felt, soundboard radiation, the two-stage decay of slightly mistuned unison strings, and phantom partials.
 
-After the iPhone screen has been off, iOS can leave web audio silent. Legato starts a fresh audio context on the first tap after you come back, so sound returns without reloading.
+iPhone is fussy about web audio, so Legato works around it (`js/audio.js`):
+
+- After the screen has been off, or another app has had the sound, iOS can hand back audio that says it's running but stays silent. Legato rebuilds its audio on the first tap after you come back, plays a moment of silence through an `<audio>` element (which makes iOS give the page its sound back), and half a second later checks that the audio clock is really moving; if not, it rebuilds again on the next tap. Calls and Siri (an "interrupted" context) are handled the same way.
+- Listening needs iOS's record-and-play audio mode and playing alone wants playback mode (which also plays with the silent switch on). Switching modes under live audio can leave it silent, so the audio is rebuilt whenever Auto turns on or off, from that same tap. The microphone uses the same audio context as the piano, so there is only ever one.
+- If you leave the app with Auto on and come back within 5 minutes, the next tap starts listening again; after longer, Auto is off.
 
 ## How the voicing works
 

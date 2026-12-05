@@ -21,7 +21,7 @@ export const DEFAULT_SETTINGS = {
   playChords: true,
   metronome: false,
   metroVol: 0.6,
-  listen: false, // Auto: move on when the chord is played (listens to the piano)
+  listen: false, // Auto is on (for the open song only; it starts off every time a song opens)
   listenSelf: false, // count Legato's own sound as playing (testing without a piano)
   listenDebug: false, // show what the microphone hears
   listenStrict: 'normal', // forgiving | normal | strict

@@ -1699,7 +1699,6 @@ export function mountPlayer(root, song, app) {
     onState: (state, detail) => {
       if (state === 'error') {
         settings.listen = false;
-        app.saveSettings();
         toast(detail || 'Listening stopped');
       }
       renderEar();
@@ -1734,7 +1733,7 @@ export function mountPlayer(root, song, app) {
       S.earCents = c;
       if (settings.listenDebug) renderDebug();
     },
-  });
+  }, { engine: audio });
   ear.setDebug(!!settings.listenDebug);
   ear.setOptions(STRICTNESS[settings.listenStrict] || STRICTNESS.normal);
 
@@ -1773,7 +1772,7 @@ export function mountPlayer(root, song, app) {
 
   async function earStart() {
     if (!earSupported()) return;
-    root.removeEventListener('pointerdown', armEar, true);
+    root.removeEventListener('click', armEar, true);
     S.earKey = null;
     await ear.start();
     if (ear.on) earTarget();
@@ -1788,24 +1787,24 @@ export function mountPlayer(root, song, app) {
   function toggleListen(on = !(listening() || S.earArmed)) {
     if (!earSupported()) return toast('This browser can’t listen to the microphone');
     S.earArmed = false;
-    root.removeEventListener('pointerdown', armEar, true);
-    settings.listen = on;
-    app.saveSettings();
+    root.removeEventListener('click', armEar, true);
+    settings.listen = on; // for this visit only: Auto starts off every time a song opens
     if (!on) return earPause();
     earStart();
     renderEar();
   }
 
-  // audio may only start from a tap: with listening left on, the first tap starts it
+  // Back from another app with Auto on: audio may only start from a tap, so
+  // the next one starts listening again. A click, not pointerdown: iPhone
+  // doesn't let pointerdown start sound or the microphone.
   function armEar(e) {
     if (e.target.closest?.('[data-act="listen"]')) return;
     S.earArmed = false;
+    root.removeEventListener('click', armEar, true);
     earStart();
   }
-  if (settings.listen && earSupported()) {
-    S.earArmed = true;
-    root.addEventListener('pointerdown', armEar, true);
-  }
+  // Auto is never on when a song opens: you turn it on when you're ready to play
+  settings.listen = false;
   renderEar();
 
   function renderEar() {
@@ -1962,6 +1961,7 @@ export function mountPlayer(root, song, app) {
     if (document.hidden) {
       stopFree();
       // the microphone can't be kept in the background; pick it up again on return
+      S.hiddenAt = Date.now();
       if (ear.state !== 'off') {
         S.earResume = true;
         ear.stop(true);
@@ -1969,11 +1969,14 @@ export function mountPlayer(root, song, app) {
       }
     } else {
       syncFree();
-      // audio may only start from a tap (iOS): listen again from the next one
+      // audio may only start from a tap (iOS): listen again from the next one,
+      // if you were only away for a little while; after that Auto is off again
       if (S.earResume && settings.listen) {
         S.earResume = false;
-        S.earArmed = true;
-        root.addEventListener('pointerdown', armEar, true);
+        if (Date.now() - S.hiddenAt < 5 * 60 * 1000) {
+          S.earArmed = true;
+          root.addEventListener('click', armEar, true);
+        } else settings.listen = false;
         renderEar();
       }
     }
@@ -1988,7 +1991,7 @@ export function mountPlayer(root, song, app) {
       ear.stop(true);
       if (audio.onSound === muteEar) audio.onSound = null;
       clearTimeout(S.earMsgTimer);
-      root.removeEventListener('pointerdown', armEar, true);
+      root.removeEventListener('click', armEar, true);
       ro.disconnect();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onVisibility);

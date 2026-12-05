@@ -9,6 +9,30 @@
 // it can't be fetched, the note comes from the physical model in piano.js.
 import { renderNote, renderRate, frequency, dampTau, NO_DAMPER_FROM } from './piano.js';
 
+// a tenth of a second of silence (8 kHz mono WAV), played to get the sound back on iPhone
+const SILENT_WAV = (() => {
+  const n = 800;
+  const b = new Uint8Array(44 + n);
+  const v = new DataView(b.buffer);
+  const str = (o, t) => [...t].forEach((c, i) => (b[o + i] = c.charCodeAt(0)));
+  str(0, 'RIFF');
+  v.setUint32(4, 36 + n, true);
+  str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); // PCM
+  v.setUint16(22, 1, true); // mono
+  v.setUint32(24, 8000, true);
+  v.setUint32(28, 8000, true);
+  v.setUint16(32, 1, true);
+  v.setUint16(34, 8, true); // 8-bit: 128 is silence
+  str(36, 'data');
+  v.setUint32(40, n, true);
+  b.fill(128, 44);
+  let bin = '';
+  b.forEach((x) => (bin += String.fromCharCode(x)));
+  return 'data:audio/wav;base64,' + (typeof btoa === 'function' ? btoa(bin) : '');
+})();
+
 const MAX_NOTES = 64; // modelled notes kept in memory, roughly 0.4-0.8 MB each
 
 const SAMPLE_DIR = new URL('../samples/piano/', import.meta.url);
@@ -46,33 +70,124 @@ class AudioEngine {
     this.voices = new Map(); // midi -> the voice sounding on that key
     this.hiddenAt = 0;
     this.stale = false;
+    this.mic = false; // the microphone is using the context (see useMic)
     if (watch && typeof document !== 'undefined') this.watch();
   }
 
   // ------------------------------------------------------------ context
+  //
+  // iPhone is fussy about sound. What this has to cope with:
+  // - A context may only start from a tap (touchend, click or key; not pointerdown).
+  // - After the screen has been off, or another app has had the sound, iOS
+  //   often hands back a context that says "running" but stays silent, or one
+  //   that is "interrupted". So when the page comes back, the context is
+  //   rebuilt on the first tap, a silent clip is played through an <audio>
+  //   element (which makes iOS give the page its sound back), and half a
+  //   second later the context is checked: if its clock isn't moving it is
+  //   rebuilt again on the next tap.
+  // - The microphone (listening) needs the "play-and-record" audio session, and
+  //   playing alone wants "playback" (which also ignores the silent switch).
+  //   Switching under a live context can leave it silent, so the context is
+  //   rebuilt whenever the session changes. The microphone uses this same
+  //   context (see listen.js), so there is only ever one.
 
   /** Make sure sound can play. Works best when called from a tap or key press. */
   ensure() {
     const c = this.ctx;
     if (c && (this.stale || c.state === 'closed' || c.state === 'interrupted')) this.replace();
+    let fresh = false;
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      try {
-        // iOS: play even when the ring/silent switch is on
-        // (unless the microphone is listening, which needs play-and-record)
-        if (navigator.audioSession && navigator.audioSession.type !== 'play-and-record') navigator.audioSession.type = 'playback';
-      } catch {
-        /* not supported */
-      }
+      this.setSession(this.mic ? 'play-and-record' : 'playback');
       this.build(new AC({ latencyHint: 'interactive' }));
+      fresh = true;
     }
-    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    if (fresh || this.ctx.state !== 'running') {
+      this.ctx.resume().catch(() => {});
+      this.unlock();
+      this.check();
+    }
     return this.ctx;
+  }
+
+  /** The audio session type on iOS (Safari 17+); other browsers have none. */
+  setSession(type) {
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== type) navigator.audioSession.type = type;
+    } catch {
+      /* not supported */
+    }
+  }
+
+  /**
+   * The microphone starts or stops using the context. The audio session
+   * changes with it, so the context is rebuilt: right away when this runs in a
+   * tap (the new one can start), or on the next tap otherwise.
+   */
+  useMic(on, { inTap = false } = {}) {
+    if (this.mic === on) return this.ctx;
+    this.mic = on;
+    if (!this.ctx) return inTap ? this.ensure() : null;
+    if (inTap) {
+      this.replace();
+      return this.ensure();
+    }
+    this.setSession(on ? 'play-and-record' : 'playback');
+    this.stale = true;
+    return this.ctx;
+  }
+
+  /** Play a moment of silence, from a tap: the old trick that makes iOS hand over the sound. */
+  unlock() {
+    const ctx = this.ctx;
+    try {
+      const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      /* closed already */
+    }
+    // an <audio> element brings the page's sound back after another app (or a
+    // call, or Siri) took it, which a Web Audio context alone doesn't always do
+    if (!/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) || !('ontouchend' in document)) return;
+    try {
+      if (!this.silence) {
+        this.silence = new Audio(SILENT_WAV);
+        this.silence.setAttribute('playsinline', '');
+        this.silence.setAttribute('x-webkit-airplay', 'deny');
+        this.silence.preload = 'auto';
+      }
+      this.silence.currentTime = 0;
+      const p = this.silence.play();
+      if (p) p.catch(() => {});
+    } catch {
+      /* not allowed here */
+    }
+  }
+
+  /** Half a second on: is the context really running? If not, rebuild it on the next tap. */
+  check() {
+    const ctx = this.ctx;
+    const t0 = ctx.currentTime;
+    clearTimeout(this.checkTimer);
+    this.checkTimer = setTimeout(() => {
+      if (this.ctx !== ctx || document.hidden) return;
+      if (ctx.state !== 'running' || ctx.currentTime <= t0) this.stale = true;
+    }, 500);
   }
 
   get now() {
     return this.ctx ? this.ctx.currentTime : 0;
+  }
+
+  /** Something that keeps nodes on the context (the microphone) hears when it is replaced. */
+  onReplace(fn) {
+    this.replaceHandlers = this.replaceHandlers || new Set();
+    this.replaceHandlers.add(fn);
+    return () => this.replaceHandlers.delete(fn);
   }
 
   replace() {
@@ -81,14 +196,9 @@ class AudioEngine {
     this.stale = false;
     this.voices.clear();
     if (old && old.close) old.close().catch(() => {});
+    for (const fn of this.replaceHandlers || []) fn();
   }
 
-  /**
-   * After the screen has been off, iOS often hands back an audio context that
-   * says it is running but stays silent until the page is reloaded. So the
-   * engine suspends when the page is hidden and starts a fresh context on the
-   * first tap after it comes back. Clocks follow it (see Clock.follow).
-   */
   watch() {
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
@@ -100,6 +210,7 @@ class AudioEngine {
         this.ctx.resume().catch(() => {});
       }
     });
+    // back from the app switcher, or from the back/forward cache
     window.addEventListener('pageshow', (e) => {
       if (e.persisted && this.ctx) this.stale = true;
     });
@@ -115,6 +226,10 @@ class AudioEngine {
   build(ctx) {
     this.ctx = ctx;
     this.gen++;
+    // a call, Siri or another app took the sound: start afresh on the next tap
+    ctx.onstatechange = () => {
+      if (this.ctx === ctx && (ctx.state === 'interrupted' || (ctx.state === 'suspended' && !document.hidden))) this.stale = true;
+    };
     this.rate = ctx.sampleRate;
     // only catches peaks; normal playing stays below it, so the decay is untouched
     const limiter = ctx.createDynamicsCompressor();

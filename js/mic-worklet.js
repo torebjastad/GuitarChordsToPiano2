@@ -10,6 +10,7 @@ class MicTap extends AudioWorkletProcessor {
     this.n = 0;
     this.port.onmessage = (e) => {
       if (e.data && e.data.port) this.out = e.data.port;
+      if (e.data && e.data.stop) this.done = true; // disconnected: let the node go
     };
   }
 
@@ -27,7 +28,7 @@ class MicTap extends AudioWorkletProcessor {
         }
       }
     }
-    return true;
+    return !this.done;
   }
 }
 
